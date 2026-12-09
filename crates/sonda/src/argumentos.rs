@@ -4,7 +4,7 @@ use ds_nucleo::gatilho::EfeitoGatilho;
 use ds_nucleo::saida::{Cor, ModoDeVibracao};
 
 use crate::falha::Falha;
-use crate::haptica::Lado;
+use crate::haptica::{AMPLITUDE_MAXIMA, AMPLITUDE_PADRAO, Junto, Lado, Pedido};
 
 /// Texto de ajuda.
 pub(crate) const AJUDA: &str = "\
@@ -14,7 +14,10 @@ Comandos:
   listar                  lista as entradas HID do DualSense e diz qual a sonda usa
   ler [segundos]          lê a calibração e os relatórios de entrada (padrão: 3 s)
                           e confere o que o núcleo entendeu
-  luz <R> <G> <B>         muda a cor da barra de luz (cada valor de 0 a 255)
+  luz <R> <G> <B>         muda a cor da barra de luz (cada valor de 0 a 255);
+                          com --sem-liberar, manda só a cor, sem a liberação antes
+  mudo <aceso|apagado>    acende ou apaga a luz do botão de mudo
+  versao                  lê a versão do controle e diz o modo de vibração indicado
   vibrar [ms] [--modo M]  liga os dois motores em força média por ms milissegundos
                           (padrão: 300) e desliga; M é classico (padrão) ou v2
   gatilho <efeito>        aplica o efeito nos dois gatilhos:
@@ -23,7 +26,11 @@ Comandos:
   haptica [lado] [ms] [hz]
                           experimento, só por Bluetooth: manda um tom aos atuadores
                           de háptica; lado é ambos (padrão), esquerdo ou direito;
-                          padrões: 1500 ms e 150 Hz
+                          padrões: 1500 ms e 150 Hz. Opções só deste comando:
+                          --amplitude N    pico do tom, de 1 a 127 (padrão: 100)
+                          --sem-neutro     não manda o estado neutro antes do tom
+                          --lendo          lê os relatórios de entrada durante o tom
+                          --com-comandos   manda cor e efeito de gatilho durante o tom
   ajuda                  mostra este texto
 
 Opções:
@@ -42,6 +49,8 @@ const MILISSEGUNDOS_MAXIMO: u64 = 10_000;
 const HAPTICA_MILISSEGUNDOS_PADRAO: u64 = 1500;
 /// Frequência do tom de háptica quando `haptica` vem sem ela.
 const HAPTICA_HERTZ_PADRAO: u64 = 150;
+/// Maior tom de háptica aceito, em milissegundos.
+const HAPTICA_MILISSEGUNDOS_MAXIMO: u64 = 60_000;
 /// Maior frequência aceita: metade das 3000 amostras por segundo.
 const HAPTICA_HERTZ_MAXIMO: u64 = 1500;
 /// Força média dos motores, de 0 a 255.
@@ -61,7 +70,16 @@ pub(crate) enum Comando {
     Luz {
         /// Cor pedida.
         cor: Cor,
+        /// Manda a liberação da barra de luz antes da cor.
+        liberar: bool,
     },
+    /// Acende ou apaga o LED do botão de mudo.
+    Mudo {
+        /// Aceso ou apagado.
+        aceso: bool,
+    },
+    /// Lê a versão do controle.
+    Versao,
     /// Liga os motores, espera e desliga.
     Vibrar {
         /// Por quanto tempo vibrar.
@@ -82,14 +100,7 @@ pub(crate) enum Comando {
         leds: u8,
     },
     /// Manda um tom aos atuadores de háptica, por Bluetooth.
-    Haptica {
-        /// Qual atuador recebe o tom.
-        lado: Lado,
-        /// Por quanto tempo.
-        milissegundos: u64,
-        /// Frequência do tom.
-        hertz: u64,
-    },
+    Haptica(Pedido),
     /// Mostra a ajuda.
     Ajuda,
 }
@@ -111,6 +122,11 @@ pub(crate) struct Opcoes {
 pub(crate) fn interpretar(argumentos: &[String]) -> Result<Opcoes, Falha> {
     let mut indice = None;
     let mut modo = None;
+    let mut sem_liberar = false;
+    let mut amplitude = None;
+    let mut sem_neutro = false;
+    let mut lendo = false;
+    let mut com_comandos = false;
     let mut posicionais: Vec<&str> = Vec::new();
     let mut resto = argumentos.iter();
     while let Some(argumento) = resto.next() {
@@ -137,6 +153,26 @@ pub(crate) fn interpretar(argumentos: &[String]) -> Result<Opcoes, Falha> {
                     }
                 });
             }
+            "--sem-liberar" => sem_liberar = true,
+            "--amplitude" => {
+                let valor = resto
+                    .next()
+                    .ok_or_else(|| Falha::uso("--amplitude precisa de um número"))?;
+                amplitude = Some(
+                    valor
+                        .parse::<u8>()
+                        .ok()
+                        .filter(|a| (1..=AMPLITUDE_MAXIMA).contains(a))
+                        .ok_or_else(|| {
+                            Falha::uso(format!(
+                                "--amplitude: \"{valor}\" não é um número de 1 a {AMPLITUDE_MAXIMA}"
+                            ))
+                        })?,
+                );
+            }
+            "--sem-neutro" => sem_neutro = true,
+            "--lendo" => lendo = true,
+            "--com-comandos" => com_comandos = true,
             "-h" | "--help" | "--ajuda" => posicionais.push("ajuda"),
             outro if outro.starts_with("--") => {
                 return Err(Falha::uso(format!("opção desconhecida: {outro}")));
@@ -164,6 +200,7 @@ pub(crate) fn interpretar(argumentos: &[String]) -> Result<Opcoes, Falha> {
                     verde: byte(g, "G")?,
                     azul: byte(b, "B")?,
                 },
+                liberar: !sem_liberar,
             },
             _ => return Err(Falha::uso("luz precisa de três números: R G B")),
         },
@@ -212,13 +249,23 @@ pub(crate) fn interpretar(argumentos: &[String]) -> Result<Opcoes, Falha> {
                     ));
                 }
             };
-            Comando::Haptica {
+            let junto = match (lendo, com_comandos) {
+                (true, true) => {
+                    return Err(Falha::uso(
+                        "--lendo e --com-comandos não valem juntos: use um por vez",
+                    ));
+                }
+                (true, false) => Junto::Leitura,
+                (false, true) => Junto::Comandos,
+                (false, false) => Junto::Nada,
+            };
+            Comando::Haptica(Pedido {
                 lado,
                 milissegundos: opcional(
                     duracao,
                     nome,
                     HAPTICA_MILISSEGUNDOS_PADRAO,
-                    1..=MILISSEGUNDOS_MAXIMO,
+                    1..=HAPTICA_MILISSEGUNDOS_MAXIMO,
                 )?,
                 hertz: opcional(
                     frequencia,
@@ -226,7 +273,19 @@ pub(crate) fn interpretar(argumentos: &[String]) -> Result<Opcoes, Falha> {
                     HAPTICA_HERTZ_PADRAO,
                     1..=HAPTICA_HERTZ_MAXIMO,
                 )?,
-            }
+                amplitude: amplitude.unwrap_or(AMPLITUDE_PADRAO),
+                neutro: !sem_neutro,
+                junto,
+            })
+        }
+        "mudo" => match parametros {
+            ["aceso"] => Comando::Mudo { aceso: true },
+            ["apagado"] => Comando::Mudo { aceso: false },
+            _ => return Err(Falha::uso("mudo precisa de aceso ou apagado")),
+        },
+        "versao" => {
+            sem_parametros(nome, parametros)?;
+            Comando::Versao
         }
         "ajuda" => Comando::Ajuda,
         outro => return Err(Falha::uso(format!("comando desconhecido: {outro}"))),
@@ -234,6 +293,16 @@ pub(crate) fn interpretar(argumentos: &[String]) -> Result<Opcoes, Falha> {
 
     if modo.is_some() && !matches!(comando, Comando::Vibrar { .. }) {
         return Err(Falha::uso("--modo só vale para vibrar"));
+    }
+    if sem_liberar && !matches!(comando, Comando::Luz { .. }) {
+        return Err(Falha::uso("--sem-liberar só vale para luz"));
+    }
+    if (amplitude.is_some() || sem_neutro || lendo || com_comandos)
+        && !matches!(comando, Comando::Haptica(_))
+    {
+        return Err(Falha::uso(
+            "--amplitude, --sem-neutro, --lendo e --com-comandos só valem para haptica",
+        ));
     }
     Ok(Opcoes { indice, comando })
 }
@@ -327,7 +396,18 @@ mod testes {
             verde: 0,
             azul: 255,
         };
-        assert_eq!(ler("luz 0 0 255").unwrap().comando, Comando::Luz { cor });
+        assert_eq!(
+            ler("luz 0 0 255").unwrap().comando,
+            Comando::Luz { cor, liberar: true }
+        );
+        assert_eq!(
+            ler("luz 0 0 255 --sem-liberar").unwrap().comando,
+            Comando::Luz {
+                cor,
+                liberar: false
+            }
+        );
+        assert!(ler("leds 1 --sem-liberar").is_err());
         assert!(ler("luz 0 0 256").is_err());
         assert!(ler("luz 0 0").is_err());
     }
@@ -360,35 +440,89 @@ mod testes {
         assert!(ler("leds 32").is_err());
     }
 
+    fn pedido(lado: Lado, milissegundos: u64, hertz: u64) -> Pedido {
+        Pedido {
+            lado,
+            milissegundos,
+            hertz,
+            amplitude: 100,
+            neutro: true,
+            junto: Junto::Nada,
+        }
+    }
+
     #[test]
     fn haptica_aceita_lado_duracao_e_frequencia_opcionais() {
         assert_eq!(
             ler("haptica").unwrap().comando,
-            Comando::Haptica {
-                lado: Lado::Ambos,
-                milissegundos: 1500,
-                hertz: 150
-            }
+            Comando::Haptica(pedido(Lado::Ambos, 1500, 150))
         );
         assert_eq!(
             ler("haptica esquerdo 800 200").unwrap().comando,
-            Comando::Haptica {
-                lado: Lado::Esquerdo,
-                milissegundos: 800,
-                hertz: 200
-            }
+            Comando::Haptica(pedido(Lado::Esquerdo, 800, 200))
         );
         assert_eq!(
             ler("haptica 500").unwrap().comando,
-            Comando::Haptica {
-                lado: Lado::Ambos,
-                milissegundos: 500,
-                hertz: 150
-            }
+            Comando::Haptica(pedido(Lado::Ambos, 500, 150))
         );
+        assert_eq!(
+            ler("haptica 30000").unwrap().comando,
+            Comando::Haptica(pedido(Lado::Ambos, 30_000, 150))
+        );
+        assert!(ler("haptica 60001").is_err());
         assert!(ler("haptica direito 500 9999").is_err());
         assert!(ler("haptica cima").is_err());
         assert!(ler("haptica ambos 1 2 3").is_err());
+    }
+
+    #[test]
+    fn haptica_aceita_as_opcoes_dos_testes_de_uso_real() {
+        assert_eq!(
+            ler("haptica 2000 --amplitude 15 --sem-neutro")
+                .unwrap()
+                .comando,
+            Comando::Haptica(Pedido {
+                amplitude: 15,
+                neutro: false,
+                ..pedido(Lado::Ambos, 2000, 150)
+            })
+        );
+        assert_eq!(
+            ler("haptica --lendo").unwrap().comando,
+            Comando::Haptica(Pedido {
+                junto: Junto::Leitura,
+                ..pedido(Lado::Ambos, 1500, 150)
+            })
+        );
+        assert_eq!(
+            ler("haptica --com-comandos").unwrap().comando,
+            Comando::Haptica(Pedido {
+                junto: Junto::Comandos,
+                ..pedido(Lado::Ambos, 1500, 150)
+            })
+        );
+        assert!(ler("haptica --lendo --com-comandos").is_err());
+        assert!(ler("haptica --amplitude 0").is_err());
+        assert!(ler("haptica --amplitude 128").is_err());
+        assert!(ler("haptica --amplitude").is_err());
+        assert!(ler("vibrar --amplitude 50").is_err());
+        assert!(ler("ler --lendo").is_err());
+    }
+
+    #[test]
+    fn mudo_e_versao() {
+        assert_eq!(
+            ler("mudo aceso").unwrap().comando,
+            Comando::Mudo { aceso: true }
+        );
+        assert_eq!(
+            ler("mudo apagado").unwrap().comando,
+            Comando::Mudo { aceso: false }
+        );
+        assert!(ler("mudo").is_err());
+        assert!(ler("mudo talvez").is_err());
+        assert_eq!(ler("versao").unwrap().comando, Comando::Versao);
+        assert!(ler("versao 1").is_err());
     }
 
     #[test]

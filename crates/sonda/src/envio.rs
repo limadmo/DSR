@@ -14,14 +14,21 @@ use crate::dispositivo;
 use crate::falha::Falha;
 
 /// Subcomando `luz`.
-pub(crate) fn luz(indice: Option<usize>, cor: Cor) -> Result<(), Falha> {
+///
+/// Com `liberar` falso, a cor vai sem a liberação da barra de luz antes: é o
+/// teste que diz se a liberação é obrigatória.
+pub(crate) fn luz(indice: Option<usize>, cor: Cor, liberar: bool) -> Result<(), Falha> {
     let mut controle = dispositivo::abrir(indice)?;
     controle.preparar_para_envio();
-    // No Bluetooth o controle ignora a cor até a animação de início ser encerrada.
-    controle.enviar(
-        &Saida::nova().com_barra_de_luz_liberada(),
-        "libera a barra de luz",
-    )?;
+    if liberar {
+        // No Bluetooth o controle ignora a cor até a animação de início ser encerrada.
+        controle.enviar(
+            &Saida::nova().com_barra_de_luz_liberada(),
+            "libera a barra de luz",
+        )?;
+    } else {
+        println!("Sem a liberação da barra de luz: só a cor é enviada.");
+    }
     controle.enviar(&Saida::nova().com_barra_de_luz(cor), "luz")?;
     println!(
         "Pronto. Confira no controle se a barra de luz ficou em R {} G {} B {}.",
@@ -74,6 +81,19 @@ pub(crate) fn gatilho(
         "gatilhos",
     )?;
     println!("Pronto. Aperte L2 e R2 para sentir o efeito.");
+    Ok(())
+}
+
+/// Subcomando `mudo`: acende ou apaga o LED do botão de mudo. Só a luz; o
+/// microfone não é silenciado.
+pub(crate) fn mudo(indice: Option<usize>, aceso: bool) -> Result<(), Falha> {
+    let mut controle = dispositivo::abrir(indice)?;
+    controle.preparar_para_envio();
+    controle.enviar(&Saida::nova().com_led_do_mudo(aceso), "LED do mudo")?;
+    println!(
+        "Pronto. Confira se a luz do botão de mudo ficou {}.",
+        if aceso { "acesa" } else { "apagada" }
+    );
     Ok(())
 }
 

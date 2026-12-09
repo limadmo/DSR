@@ -29,6 +29,8 @@ pub(crate) struct Controle {
     dispositivo: HidDevice,
     /// Por onde o controle está ligado.
     pub(crate) transporte: Transporte,
+    /// Identificador de produto: DualSense ou DualSense Edge.
+    pub(crate) id_do_produto: u16,
     /// Relatórios declarados no descritor. Vazio se o descritor não foi lido.
     pub(crate) declarados: Vec<Declarado>,
     /// Próxima sequência de saída no Bluetooth, de 0 a 15.
@@ -267,6 +269,7 @@ pub(crate) fn abrir(indice: Option<usize>) -> Result<Controle, Falha> {
     Ok(Controle {
         dispositivo,
         transporte,
+        id_do_produto: info.product_id(),
         declarados,
         sequencia_de_saida: 0,
     })

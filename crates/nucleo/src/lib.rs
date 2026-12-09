@@ -18,6 +18,7 @@ pub mod entrada;
 pub mod gatilho;
 pub mod haptica;
 pub mod saida;
+pub mod versao;
 
 /// Identificador de fabricante da Sony no USB e no Bluetooth.
 pub const ID_FABRICANTE: u16 = 0x054C;

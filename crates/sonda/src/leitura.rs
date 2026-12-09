@@ -292,6 +292,8 @@ struct Acompanhamento {
     total_desde_o_primeiro: u64,
     lidos_desde_o_primeiro: u64,
     sequencia: Passos,
+    /// Passos do contador do Bluetooth, que vai de 0 a 15.
+    contador: Passos,
     relogio: Relogio,
     /// Instante e marca de tempo do primeiro e do último relatório lido.
     primeiro_instante: Option<(Duration, u32)>,
@@ -339,6 +341,21 @@ impl Acompanhamento {
                 outro => {
                     s.saltos += 1;
                     s.maior_salto = s.maior_salto.max(outro);
+                }
+            }
+
+            if let (Some(antes), Some(agora)) =
+                (anterior.contador_do_bluetooth, e.contador_do_bluetooth)
+            {
+                let c = &mut self.contador;
+                c.pares += 1;
+                match agora.wrapping_sub(antes) & 0x0F {
+                    1 => c.de_um += 1,
+                    0 => c.repetidos += 1,
+                    outro => {
+                        c.saltos += 1;
+                        c.maior_salto = c.maior_salto.max(outro);
+                    }
                 }
             }
 
@@ -789,6 +806,19 @@ fn conferir(a: &Acompanhamento, transporte: Transporte) -> Vec<Conferencia> {
             )
         }
     });
+
+    let c = &a.contador;
+    if c.pares > 0 {
+        lista.push(Conferencia::nova(
+                "contador do Bluetooth avança",
+                c.repetidos == 0
+                    && c.de_um as f64 >= FRACAO_MINIMA_DE_PASSOS_DE_UM * c.pares as f64,
+                format!(
+                    "{} de {} passos foram +1 (de 0 a 15, dando a volta); {} repetidos; {} saltos (maior: +{})",
+                    c.de_um, c.pares, c.repetidos, c.saltos, c.maior_salto
+                ),
+        ));
+    }
 
     let r = &a.relogio;
     lista.push(if r.pares == 0 {

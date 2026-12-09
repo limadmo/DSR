@@ -41,7 +41,7 @@ pub fn interpretar(dados: &[u8]) -> Result<Entrada, ErroEntrada> {
             let corpo = dados[1..]
                 .first_chunk::<TAMANHO_CORPO>()
                 .ok_or(ErroEntrada::RelatorioDesconhecido)?;
-            Ok(Entrada::do_corpo(Transporte::Usb, corpo))
+            Ok(Entrada::do_corpo(Transporte::Usb, None, corpo))
         }
         Some(&ID_USB) => Err(ErroEntrada::ModoReduzido),
         Some(&ID_BLUETOOTH) => {
@@ -56,7 +56,11 @@ pub fn interpretar(dados: &[u8]) -> Result<Entrada, ErroEntrada> {
             let corpo = quadro[2..]
                 .first_chunk::<TAMANHO_CORPO>()
                 .ok_or(ErroEntrada::RelatorioDesconhecido)?;
-            Ok(Entrada::do_corpo(Transporte::Bluetooth, corpo))
+            Ok(Entrada::do_corpo(
+                Transporte::Bluetooth,
+                Some(quadro[1] >> 4),
+                corpo,
+            ))
         }
         _ => Err(ErroEntrada::RelatorioDesconhecido),
     }
@@ -82,6 +86,13 @@ pub struct Entrada {
     /// parado em 1 durante 1925 relatórios seguidos. Não use para detectar
     /// relatório perdido quando o transporte for Bluetooth.
     pub sequencia: u8,
+    /// Os 4 bits altos do segundo byte do relatório por Bluetooth, de 0 a 15.
+    /// Por USB não existe e vem `None`.
+    ///
+    /// Conferido num DualSense real em 09/12/2026: avançou de um em um, dando
+    /// a volta em 15, em 2083 relatórios seguidos. Serve para detectar
+    /// relatório perdido no Bluetooth, onde [`Entrada::sequencia`] não avança.
+    pub contador_do_bluetooth: Option<u8>,
     /// Direcional digital.
     pub direcional: Direcional,
     /// Botões.
@@ -105,7 +116,11 @@ pub struct Entrada {
 }
 
 impl Entrada {
-    fn do_corpo(transporte: Transporte, c: &[u8; TAMANHO_CORPO]) -> Self {
+    fn do_corpo(
+        transporte: Transporte,
+        contador_do_bluetooth: Option<u8>,
+        c: &[u8; TAMANHO_CORPO],
+    ) -> Self {
         let i16_em = |i: usize| i16::from_le_bytes([c[i], c[i + 1]]);
         Self {
             transporte,
@@ -114,6 +129,7 @@ impl Entrada {
             gatilho_esquerdo: c[4],
             gatilho_direito: c[5],
             sequencia: c[6],
+            contador_do_bluetooth,
             direcional: Direcional::do_valor(c[7] & 0x0F),
             botoes: Botoes {
                 bits: [c[7], c[8], c[9]],

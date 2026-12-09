@@ -169,3 +169,47 @@ fn a_calibracao_real_da_os_valores_conferidos_a_mao() {
     assert_eq!(calibracao.acelerometro([25, 7844, 1284]), [33, 8121, 1310]);
     assert_eq!(calibracao.giroscopio([-2, 9, -3]), [-124, 559, -186]);
 }
+
+#[test]
+fn o_contador_do_bluetooth_vem_dos_4_bits_altos_do_segundo_byte() {
+    // O segundo byte do relatório capturado por Bluetooth vale 0x41.
+    let bluetooth = entrada::interpretar(&ENTRADA_COMPLETA).expect("entrada Bluetooth");
+    assert_eq!(bluetooth.contador_do_bluetooth, Some(4));
+    let usb = entrada::interpretar(&ENTRADA_USB).expect("entrada USB");
+    assert_eq!(usb.contador_do_bluetooth, None);
+}
+
+/// Relatório de versão (0x20) do mesmo controle, por Bluetooth, em 09/12/2026.
+const VERSAO: [u8; 64] = [
+    0x20, 0x4A, 0x75, 0x6C, 0x20, 0x20, 0x34, 0x20, 0x32, 0x30, 0x32, 0x35, 0x31, 0x30, 0x3A, 0x33,
+    0x38, 0x3A, 0x34, 0x30, 0x03, 0x00, 0x0B, 0x00, 0x11, 0x08, 0x00, 0x00, 0x2A, 0x00, 0x10, 0x01,
+    0x00, 0x48, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x30, 0x06, 0x00, 0x00,
+    0x01, 0x00, 0x03, 0x00, 0x10, 0x10, 0x03, 0x00, 0x06, 0x00, 0x00, 0x00, 0xF6, 0x62, 0xCA, 0x2E,
+];
+
+#[test]
+fn a_versao_real_e_lida_e_indica_a_vibracao_v2() {
+    use ds_nucleo::saida::ModoDeVibracao;
+    use ds_nucleo::versao::{Versao, VersaoDeRecursos};
+
+    let v = Versao::interpretar(&VERSAO, Transporte::Bluetooth).expect("o CRC real confere");
+    assert_eq!(&v.data_do_firmware, b"Jul  4 2025");
+    assert_eq!(&v.hora_do_firmware, b"10:38:40");
+    assert_eq!(v.hardware, 0x0000_0811);
+    assert_eq!(v.firmware, 0x0110_002A);
+    assert_eq!(
+        v.recursos,
+        VersaoDeRecursos {
+            maior: 0x06,
+            menor: 0x30
+        }
+    );
+    assert_eq!(
+        v.vibracao_indicada(ds_nucleo::ID_PRODUTO_DUALSENSE),
+        ModoDeVibracao::V2
+    );
+
+    let mut errada = VERSAO;
+    errada[44] ^= 0x01;
+    assert!(Versao::interpretar(&errada, Transporte::Bluetooth).is_err());
+}

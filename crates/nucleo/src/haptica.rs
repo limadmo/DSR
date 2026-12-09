@@ -29,6 +29,26 @@
 //! Quem envia precisa manter o ritmo: um relatório a cada
 //! [`NANOSSEGUNDOS_POR_QUADRO`]. Mais devagar, o controle fica sem sinal e a
 //! vibração falha; mais rápido, os quadros se acumulam.
+//!
+//! # Convivência com o resto
+//!
+//! Conferido no mesmo controle em 09/12/2026, por Bluetooth:
+//!
+//! - **Depois da vibração comum, a háptica precisa de um estado neutro.** Logo
+//!   depois de [`crate::saida::Saida::com_vibracao`] (modo V2, ligada e
+//!   desligada), o tom foi ignorado. Com um relatório de
+//!   [`crate::saida::Saida::nova`] antes, sem os bits de vibração, o mesmo tom
+//!   funcionou. Quem alterna entre as duas coisas manda o estado neutro antes
+//!   de voltar à háptica.
+//! - **Os relatórios de estado não interrompem o tom.** Cor da barra de luz e
+//!   efeito de gatilho, mandados no meio de um tom de 8 segundos, foram
+//!   aplicados e o tremor seguiu constante.
+//! - **A leitura continua, mais devagar.** Durante o tom chegaram cerca de 590
+//!   relatórios de entrada por segundo, contra cerca de 695 sem ele, e nenhum
+//!   se perdeu pelo contador do Bluetooth.
+//! - **O cabo USB ligado junto não atrapalha.** Com o controle nos dois
+//!   transportes, o tom mandado pelo Bluetooth chegou igual.
+//! - Um tom de 30 segundos saiu constante, sem cortes.
 
 use crate::crc::{SEMENTE_SAIDA, crc32_com_semente};
 use crate::saida::gravar;

@@ -156,6 +156,10 @@ impl Saida {
     /// cor pedida até receber esta reconfiguração. Envie uma vez, logo depois
     /// de abrir o controle e antes de [`Saida::com_barra_de_luz`]. No USB não
     /// é necessário, mas não atrapalha.
+    ///
+    /// Conferido num DualSense real em 09/12/2026, recém-ligado por Bluetooth:
+    /// sem esta reconfiguração a cor foi ignorada; com ela antes, a mesma cor
+    /// foi aceita.
     #[must_use]
     pub const fn com_barra_de_luz_liberada(self) -> Self {
         Self {

@@ -12,6 +12,7 @@ mod falha;
 mod formato;
 mod haptica;
 mod leitura;
+mod versao;
 
 use std::process::ExitCode;
 
@@ -43,17 +44,15 @@ fn executar(argumentos: &[String]) -> Result<(), Falha> {
         }
         Comando::Listar => dispositivo::listar(),
         Comando::Ler { segundos } => leitura::executar(indice, segundos),
-        Comando::Luz { cor } => envio::luz(indice, cor),
+        Comando::Luz { cor, liberar } => envio::luz(indice, cor, liberar),
+        Comando::Mudo { aceso } => envio::mudo(indice, aceso),
+        Comando::Versao => versao::executar(indice),
         Comando::Vibrar {
             milissegundos,
             modo,
         } => envio::vibrar(indice, milissegundos, modo),
         Comando::Gatilho { nome, efeito } => envio::gatilho(indice, nome, efeito),
         Comando::Leds { leds } => envio::leds(indice, leds),
-        Comando::Haptica {
-            lado,
-            milissegundos,
-            hertz,
-        } => haptica::executar(indice, lado, milissegundos, hertz),
+        Comando::Haptica(pedido) => haptica::executar(indice, pedido),
     }
 }
