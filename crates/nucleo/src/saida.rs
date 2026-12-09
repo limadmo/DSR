@@ -30,7 +30,11 @@ const VALIDADE_0: usize = 0;
 const VALIDADE_1: usize = 1;
 const MOTOR_DIREITO: usize = 2;
 const MOTOR_ESQUERDO: usize = 3;
+const VOLUME_DO_FONE: usize = 4;
+const VOLUME_DO_ALTO_FALANTE: usize = 5;
+const CONTROLE_DE_AUDIO: usize = 7;
 const LED_DO_MUDO: usize = 8;
+const CONTROLE_DE_ENERGIA: usize = 9;
 const MODO_GATILHO_DIREITO: usize = 10;
 const PARAMETROS_GATILHO_DIREITO: usize = 11;
 const MODO_GATILHO_ESQUERDO: usize = 21;
@@ -45,7 +49,11 @@ const VALIDADE_0_VIBRACAO_CLASSICA: u8 = 0x01;
 const VALIDADE_0_SELECAO_DE_HAPTICA: u8 = 0x02;
 const VALIDADE_0_GATILHO_DIREITO: u8 = 0x04;
 const VALIDADE_0_GATILHO_ESQUERDO: u8 = 0x08;
+const VALIDADE_0_VOLUME_DO_FONE: u8 = 0x10;
+const VALIDADE_0_VOLUME_DO_ALTO_FALANTE: u8 = 0x20;
+const VALIDADE_0_CONTROLE_DE_AUDIO: u8 = 0x80;
 const VALIDADE_1_LED_DO_MUDO: u8 = 0x01;
+const VALIDADE_1_CONTROLE_DE_ENERGIA: u8 = 0x02;
 const VALIDADE_1_BARRA_DE_LUZ: u8 = 0x04;
 const VALIDADE_1_LEDS_DE_JOGADOR: u8 = 0x10;
 const VALIDADE_2_CONFIGURACAO_DA_BARRA_DE_LUZ: u8 = 0x02;
@@ -53,6 +61,12 @@ const VALIDADE_2_VIBRACAO_V2: u8 = 0x04;
 
 /// Valor de configuração que encerra a animação de início da barra de luz.
 const BARRA_DE_LUZ_ENCERRAR_ANIMACAO: u8 = 0x02;
+/// Bit do controle de energia que desliga o microfone.
+const ENERGIA_MICROFONE_NO_MUDO: u8 = 0x10;
+/// O caminho de saída do áudio fica nos bits 4 e 5 do controle de áudio.
+const DESLOCAMENTO_DO_CAMINHO_DE_AUDIO: u8 = 4;
+/// Maior volume do fone: o bit de cima não é usado.
+const VOLUME_DO_FONE_MAXIMO: u8 = 0x7F;
 
 /// Os cinco LEDs de jogador ocupam os bits 0 a 4.
 const MASCARA_LEDS_DE_JOGADOR: u8 = 0x1F;
@@ -88,6 +102,51 @@ struct Vibracao {
     modo: ModoDeVibracao,
 }
 
+/// Para onde vão os canais 1 e 2 do áudio que o controle recebe.
+///
+/// Por USB o controle é uma placa de som de quatro canais: os canais 1 e 2
+/// são som, e este pedido escolhe onde ele toca; os canais 3 e 4 são a
+/// háptica e não passam por aqui.
+///
+/// Conferido num DualSense real em 09/12/2026, só pelo cabo, com um tom num
+/// canal por vez:
+///
+/// - Recém-ligado, o controle está em [`SaidaDeAudio::Fone`]: sem fone, os
+///   canais 1 e 2 não tocam em lugar nenhum.
+/// - Com [`SaidaDeAudio::Fone`] e um fone ligado, o canal 1 saiu só no lado
+///   esquerdo e o canal 2, só no direito.
+/// - Com [`SaidaDeAudio::AltoFalante`] o canal 2 saiu no alto-falante e o
+///   canal 1 ficou calado, mas só depois de um volume pedido com
+///   [`Saida::com_volume_do_alto_falante`]: só o caminho não fez som.
+/// - De volta a [`SaidaDeAudio::Fone`], o alto-falante calou de novo.
+///
+/// [`SaidaDeAudio::FoneMono`] e [`SaidaDeAudio::FoneEAltoFalante`] vêm da
+/// leitura de projetos de terceiros e ainda não foram conferidos.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SaidaDeAudio {
+    /// Os dois canais vão para o fone ligado ao controle, um de cada lado. O
+    /// alto-falante fica calado.
+    Fone,
+    /// O canal 1 vai para os dois lados do fone. O alto-falante fica calado.
+    FoneMono,
+    /// O canal 1 vai para o fone e o canal 2, para o alto-falante.
+    FoneEAltoFalante,
+    /// Só o canal 2 toca, no alto-falante do controle.
+    AltoFalante,
+}
+
+impl SaidaDeAudio {
+    /// Valor do caminho de saída no controle de áudio.
+    const fn caminho(self) -> u8 {
+        match self {
+            Self::Fone => 0,
+            Self::FoneMono => 1,
+            Self::FoneEAltoFalante => 2,
+            Self::AltoFalante => 3,
+        }
+    }
+}
+
 /// O que enviar ao controle. Só o que foi pedido entra no relatório.
 ///
 /// Monte com [`Saida::nova`] e os métodos `com_*`, e serialize com
@@ -99,6 +158,10 @@ pub struct Saida {
     barra_de_luz: Option<Cor>,
     leds_de_jogador: Option<u8>,
     led_do_mudo: Option<bool>,
+    microfone_no_mudo: Option<bool>,
+    saida_de_audio: Option<SaidaDeAudio>,
+    volume_do_alto_falante: Option<u8>,
+    volume_do_fone: Option<u8>,
     gatilho_direito: Option<EfeitoGatilho>,
     gatilho_esquerdo: Option<EfeitoGatilho>,
     liberar_barra_de_luz: bool,
@@ -119,6 +182,10 @@ impl Saida {
             barra_de_luz: None,
             leds_de_jogador: None,
             led_do_mudo: None,
+            microfone_no_mudo: None,
+            saida_de_audio: None,
+            volume_do_alto_falante: None,
+            volume_do_fone: None,
             gatilho_direito: None,
             gatilho_esquerdo: None,
             liberar_barra_de_luz: false,
@@ -184,6 +251,71 @@ impl Saida {
     pub const fn com_led_do_mudo(self, aceso: bool) -> Self {
         Self {
             led_do_mudo: Some(aceso),
+            ..self
+        }
+    }
+
+    /// Põe o microfone do controle no mudo, ou tira do mudo.
+    ///
+    /// Só muda o microfone: a luz do botão de mudo é pedida à parte, com
+    /// [`Saida::com_led_do_mudo`]. Quem quer o comportamento do botão manda os
+    /// dois juntos. O controle informa o estado em
+    /// [`crate::entrada::Entrada::microfone_no_mudo`].
+    ///
+    /// Conferido num DualSense real em 09/12/2026, pelo cabo, medindo o áudio
+    /// captado com uma pessoa falando: aberto, pico de -21 dB; no mudo, -81 dB,
+    /// com o controle informando o mudo e a luz do botão apagada; aberto de
+    /// novo, -22 dB.
+    #[must_use]
+    pub const fn com_microfone_no_mudo(self, mudo: bool) -> Self {
+        Self {
+            microfone_no_mudo: Some(mudo),
+            ..self
+        }
+    }
+
+    /// Escolhe onde tocam os canais 1 e 2 do áudio: fone, alto-falante ou os
+    /// dois.
+    ///
+    /// O byte que leva o caminho de saída leva também a escolha do microfone e
+    /// os filtros de eco e de ruído, que este crate ainda não expõe: o pedido
+    /// os manda zerados.
+    #[must_use]
+    pub const fn com_saida_de_audio(self, saida: SaidaDeAudio) -> Self {
+        Self {
+            saida_de_audio: Some(saida),
+            ..self
+        }
+    }
+
+    /// Volume do alto-falante do controle, de 0 a 255.
+    ///
+    /// O alto-falante só toca com este pedido e com o caminho
+    /// [`SaidaDeAudio::AltoFalante`]: recém-ligado, o controle não fez som
+    /// nenhum só com o caminho. Conferido num DualSense real em 09/12/2026: em
+    /// 80 o tom saiu bem baixo; em 255, claramente mais alto.
+    #[must_use]
+    pub const fn com_volume_do_alto_falante(self, volume: u8) -> Self {
+        Self {
+            volume_do_alto_falante: Some(volume),
+            ..self
+        }
+    }
+
+    /// Volume do fone ligado ao controle, de 0 a 127. Acima de 127 vale 127.
+    ///
+    /// Ao contrário do alto-falante, o fone toca sem este pedido, e alto.
+    /// Conferido num DualSense real em 09/12/2026: em 30 o mesmo tom saiu
+    /// claramente mais baixo que no volume em que o controle liga.
+    #[must_use]
+    pub const fn com_volume_do_fone(self, volume: u8) -> Self {
+        let volume = if volume > VOLUME_DO_FONE_MAXIMO {
+            VOLUME_DO_FONE_MAXIMO
+        } else {
+            volume
+        };
+        Self {
+            volume_do_fone: Some(volume),
             ..self
         }
     }
@@ -259,9 +391,31 @@ impl Saida {
             gravar(&mut comum, PARAMETROS_GATILHO_ESQUERDO, &efeito.parametros);
         }
 
+        if let Some(volume) = self.volume_do_fone {
+            comum[VALIDADE_0] |= VALIDADE_0_VOLUME_DO_FONE;
+            comum[VOLUME_DO_FONE] = volume;
+        }
+
+        if let Some(volume) = self.volume_do_alto_falante {
+            comum[VALIDADE_0] |= VALIDADE_0_VOLUME_DO_ALTO_FALANTE;
+            comum[VOLUME_DO_ALTO_FALANTE] = volume;
+        }
+
+        if let Some(saida) = self.saida_de_audio {
+            comum[VALIDADE_0] |= VALIDADE_0_CONTROLE_DE_AUDIO;
+            comum[CONTROLE_DE_AUDIO] = saida.caminho() << DESLOCAMENTO_DO_CAMINHO_DE_AUDIO;
+        }
+
         if let Some(aceso) = self.led_do_mudo {
             comum[VALIDADE_1] |= VALIDADE_1_LED_DO_MUDO;
             comum[LED_DO_MUDO] = u8::from(aceso);
+        }
+
+        if let Some(mudo) = self.microfone_no_mudo {
+            comum[VALIDADE_1] |= VALIDADE_1_CONTROLE_DE_ENERGIA;
+            if mudo {
+                comum[CONTROLE_DE_ENERGIA] |= ENERGIA_MICROFONE_NO_MUDO;
+            }
         }
 
         if let Some(cor) = self.barra_de_luz {
@@ -455,6 +609,72 @@ mod testes {
         confere_relatorios(&Saida::nova().com_led_do_mudo(true), &[(1, 0x01), (8, 1)]);
         // Apagado também é um pedido: o bit de validade liga e o byte fica 0.
         confere_relatorios(&Saida::nova().com_led_do_mudo(false), &[(1, 0x01)]);
+    }
+
+    #[test]
+    fn microfone_no_mudo_e_fora_do_mudo() {
+        // Bit 1 da segunda validade e o bit 4 do controle de energia.
+        confere_relatorios(
+            &Saida::nova().com_microfone_no_mudo(true),
+            &[(1, 0x02), (9, 0x10)],
+        );
+        // Tirar do mudo também é um pedido: o bit de validade liga e o byte fica 0.
+        confere_relatorios(&Saida::nova().com_microfone_no_mudo(false), &[(1, 0x02)]);
+        // Com a luz junto, como faz o botão de mudo.
+        confere_relatorios(
+            &Saida::nova()
+                .com_microfone_no_mudo(true)
+                .com_led_do_mudo(true),
+            &[(1, 0x03), (8, 1), (9, 0x10)],
+        );
+    }
+
+    #[test]
+    fn saida_de_audio_em_cada_caminho() {
+        // Bit 7 da primeira validade; o caminho fica nos bits 4 e 5 do byte 7.
+        confere_relatorios(
+            &Saida::nova().com_saida_de_audio(SaidaDeAudio::Fone),
+            &[(0, 0x80)],
+        );
+        confere_relatorios(
+            &Saida::nova().com_saida_de_audio(SaidaDeAudio::FoneMono),
+            &[(0, 0x80), (7, 0x10)],
+        );
+        confere_relatorios(
+            &Saida::nova().com_saida_de_audio(SaidaDeAudio::FoneEAltoFalante),
+            &[(0, 0x80), (7, 0x20)],
+        );
+        confere_relatorios(
+            &Saida::nova().com_saida_de_audio(SaidaDeAudio::AltoFalante),
+            &[(0, 0x80), (7, 0x30)],
+        );
+    }
+
+    #[test]
+    fn volumes_do_alto_falante_e_do_fone() {
+        // Bit 5 da primeira validade e o volume no byte 5.
+        confere_relatorios(
+            &Saida::nova().com_volume_do_alto_falante(0x64),
+            &[(0, 0x20), (5, 0x64)],
+        );
+        // Volume zero também é um pedido: o bit de validade liga.
+        confere_relatorios(&Saida::nova().com_volume_do_alto_falante(0), &[(0, 0x20)]);
+        // Bit 4 da primeira validade e o volume no byte 4, limitado a 0x7F.
+        confere_relatorios(
+            &Saida::nova().com_volume_do_fone(0x40),
+            &[(0, 0x10), (4, 0x40)],
+        );
+        confere_relatorios(
+            &Saida::nova().com_volume_do_fone(0xFF),
+            &[(0, 0x10), (4, 0x7F)],
+        );
+        // Tudo junto, como quem liga o alto-falante já com volume.
+        confere_relatorios(
+            &Saida::nova()
+                .com_saida_de_audio(SaidaDeAudio::AltoFalante)
+                .com_volume_do_alto_falante(0x64),
+            &[(0, 0xA0), (5, 0x64), (7, 0x30)],
+        );
     }
 
     #[test]

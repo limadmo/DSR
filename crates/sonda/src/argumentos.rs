@@ -1,8 +1,9 @@
 //! Linha de comando: `ds-sonda [--indice N] <comando> [argumentos]`.
 
 use ds_nucleo::gatilho::EfeitoGatilho;
-use ds_nucleo::saida::{Cor, ModoDeVibracao};
+use ds_nucleo::saida::{Cor, ModoDeVibracao, SaidaDeAudio};
 
+use crate::audio;
 use crate::falha::Falha;
 use crate::haptica::{AMPLITUDE_MAXIMA, AMPLITUDE_PADRAO, Junto, Lado, Pedido};
 
@@ -17,6 +18,12 @@ Comandos:
   luz <R> <G> <B>         muda a cor da barra de luz (cada valor de 0 a 255);
                           com --sem-liberar, manda só a cor, sem a liberação antes
   mudo <aceso|apagado>    acende ou apaga a luz do botão de mudo
+  microfone <mudo|aberto> põe o microfone do controle no mudo ou tira do mudo,
+                          sem mexer na luz do botão
+  som <fone|mono|ambos|alto-falante>
+                          escolhe onde tocam os canais 1 e 2 do áudio do controle
+  volume <alto-falante|fone> <N>
+                          volume do alto-falante (0 a 255) ou do fone (0 a 127)
   versao                  lê a versão do controle e diz o modo de vibração indicado
   vibrar [ms] [--modo M]  liga os dois motores em força média por ms milissegundos
                           (padrão: 300) e desliga; M é classico (padrão) ou v2
@@ -31,6 +38,11 @@ Comandos:
                           --sem-neutro     não manda o estado neutro antes do tom
                           --lendo          lê os relatórios de entrada durante o tom
                           --com-comandos   manda cor e efeito de gatilho durante o tom
+  audio listar            mostra o áudio do controle (só existe por USB)
+  audio tom <canal> [ms] [hz]
+                          toca um tom num canal só da saída de áudio do controle;
+                          padrões: 1500 ms e 440 Hz
+  audio ouvir [ms]        capta o microfone do controle e mede o nível (padrão: 3000 ms)
   ajuda                  mostra este texto
 
 Opções:
@@ -53,6 +65,16 @@ const HAPTICA_HERTZ_PADRAO: u64 = 150;
 const HAPTICA_MILISSEGUNDOS_MAXIMO: u64 = 60_000;
 /// Maior frequência aceita: metade das 3000 amostras por segundo.
 const HAPTICA_HERTZ_MAXIMO: u64 = 1500;
+/// Milissegundos do tom de áudio quando `audio tom` vem sem número.
+const AUDIO_MILISSEGUNDOS_PADRAO: u64 = 1500;
+/// Frequência do tom de áudio quando `audio tom` vem sem ela.
+const AUDIO_HERTZ_PADRAO: u64 = 440;
+/// Maior frequência aceita no tom de áudio.
+const AUDIO_HERTZ_MAXIMO: u64 = 20_000;
+/// Milissegundos de captação quando `audio ouvir` vem sem número.
+const AUDIO_CAPTACAO_PADRAO: u64 = 3000;
+/// Maior tom ou captação de áudio aceitos, em milissegundos.
+const AUDIO_MILISSEGUNDOS_MAXIMO: u64 = 60_000;
 /// Força média dos motores, de 0 a 255.
 pub(crate) const FORCA_MEDIA_DOS_MOTORES: u8 = 128;
 
@@ -78,6 +100,23 @@ pub(crate) enum Comando {
         /// Aceso ou apagado.
         aceso: bool,
     },
+    /// Põe o microfone no mudo ou tira do mudo.
+    Microfone {
+        /// No mudo ou aberto.
+        mudo: bool,
+    },
+    /// Escolhe onde tocam os canais 1 e 2 do áudio do controle.
+    Som {
+        /// Fone, alto-falante ou os dois.
+        saida: SaidaDeAudio,
+    },
+    /// Muda o volume do alto-falante ou do fone do controle.
+    Volume {
+        /// Verdadeiro para o fone, falso para o alto-falante.
+        do_fone: bool,
+        /// Volume pedido.
+        volume: u8,
+    },
     /// Lê a versão do controle.
     Versao,
     /// Liga os motores, espera e desliga.
@@ -101,6 +140,8 @@ pub(crate) enum Comando {
     },
     /// Manda um tom aos atuadores de háptica, por Bluetooth.
     Haptica(Pedido),
+    /// Usa o dispositivo de áudio do controle, que só existe por USB.
+    Audio(audio::Pedido),
     /// Mostra a ajuda.
     Ajuda,
 }
@@ -283,10 +324,58 @@ pub(crate) fn interpretar(argumentos: &[String]) -> Result<Opcoes, Falha> {
             ["apagado"] => Comando::Mudo { aceso: false },
             _ => return Err(Falha::uso("mudo precisa de aceso ou apagado")),
         },
+        "microfone" => match parametros {
+            ["mudo"] => Comando::Microfone { mudo: true },
+            ["aberto"] => Comando::Microfone { mudo: false },
+            _ => return Err(Falha::uso("microfone precisa de mudo ou aberto")),
+        },
+        "som" => match parametros {
+            ["fone"] => Comando::Som {
+                saida: SaidaDeAudio::Fone,
+            },
+            ["mono"] => Comando::Som {
+                saida: SaidaDeAudio::FoneMono,
+            },
+            ["ambos"] => Comando::Som {
+                saida: SaidaDeAudio::FoneEAltoFalante,
+            },
+            ["alto-falante"] => Comando::Som {
+                saida: SaidaDeAudio::AltoFalante,
+            },
+            _ => {
+                return Err(Falha::uso(
+                    "som precisa de fone, mono, ambos ou alto-falante",
+                ));
+            }
+        },
+        "volume" => match parametros {
+            ["alto-falante", valor] => Comando::Volume {
+                do_fone: false,
+                volume: byte(valor, "volume")?,
+            },
+            ["fone", valor] => {
+                let volume = byte(valor, "volume")?;
+                if volume > 127 {
+                    return Err(Falha::uso(format!(
+                        "volume: {volume} passa de 127, o máximo do fone"
+                    )));
+                }
+                Comando::Volume {
+                    do_fone: true,
+                    volume,
+                }
+            }
+            _ => {
+                return Err(Falha::uso(
+                    "volume precisa de alto-falante ou fone e de um número",
+                ));
+            }
+        },
         "versao" => {
             sem_parametros(nome, parametros)?;
             Comando::Versao
         }
+        "audio" => Comando::Audio(audio(parametros)?),
         "ajuda" => Comando::Ajuda,
         outro => return Err(Falha::uso(format!("comando desconhecido: {outro}"))),
     };
@@ -344,6 +433,60 @@ fn byte(texto: &str, nome: &str) -> Result<u8, Falha> {
     texto
         .parse::<u8>()
         .map_err(|_| Falha::uso(format!("{nome}: \"{texto}\" não é um número de 0 a 255")))
+}
+
+/// Lê o que vem depois de `audio`.
+fn audio(parametros: &[&str]) -> Result<audio::Pedido, Falha> {
+    match parametros {
+        ["listar"] => Ok(audio::Pedido::Listar),
+        ["tom", canal, numeros @ ..] => {
+            let canal = canal
+                .parse::<u16>()
+                .ok()
+                .filter(|c| *c >= 1)
+                .ok_or_else(|| {
+                    Falha::uso(format!(
+                        "audio tom: \"{canal}\" não é um canal; conte a partir de 1"
+                    ))
+                })?;
+            let (duracao, frequencia) = match numeros {
+                [] => (&[][..], &[][..]),
+                [_] => (numeros, &[][..]),
+                [_, _] => numeros.split_at(1),
+                _ => {
+                    return Err(Falha::uso(
+                        "audio tom recebe no máximo: canal, milissegundos e hertz",
+                    ));
+                }
+            };
+            Ok(audio::Pedido::Tom {
+                canal,
+                milissegundos: opcional(
+                    duracao,
+                    "audio tom",
+                    AUDIO_MILISSEGUNDOS_PADRAO,
+                    1..=AUDIO_MILISSEGUNDOS_MAXIMO,
+                )?,
+                hertz: opcional(
+                    frequencia,
+                    "audio tom",
+                    AUDIO_HERTZ_PADRAO,
+                    1..=AUDIO_HERTZ_MAXIMO,
+                )?,
+            })
+        }
+        ["ouvir", numeros @ ..] => Ok(audio::Pedido::Ouvir {
+            milissegundos: opcional(
+                numeros,
+                "audio ouvir",
+                AUDIO_CAPTACAO_PADRAO,
+                1..=AUDIO_MILISSEGUNDOS_MAXIMO,
+            )?,
+        }),
+        _ => Err(Falha::uso(
+            "audio precisa de: listar, tom <canal> [ms] [hz] ou ouvir [ms]",
+        )),
+    }
 }
 
 /// Efeitos com parâmetros médios: começam na zona 3 do curso, força 5 de 8.
@@ -521,8 +664,91 @@ mod testes {
         );
         assert!(ler("mudo").is_err());
         assert!(ler("mudo talvez").is_err());
+        assert_eq!(
+            ler("microfone mudo").unwrap().comando,
+            Comando::Microfone { mudo: true }
+        );
+        assert_eq!(
+            ler("microfone aberto").unwrap().comando,
+            Comando::Microfone { mudo: false }
+        );
+        assert!(ler("microfone").is_err());
+        assert!(ler("microfone aceso").is_err());
+        assert_eq!(
+            ler("som alto-falante").unwrap().comando,
+            Comando::Som {
+                saida: SaidaDeAudio::AltoFalante
+            }
+        );
+        assert_eq!(
+            ler("som ambos").unwrap().comando,
+            Comando::Som {
+                saida: SaidaDeAudio::FoneEAltoFalante
+            }
+        );
+        assert!(ler("som").is_err());
+        assert!(ler("som caixa").is_err());
+        assert_eq!(
+            ler("volume alto-falante 100").unwrap().comando,
+            Comando::Volume {
+                do_fone: false,
+                volume: 100
+            }
+        );
+        assert_eq!(
+            ler("volume fone 127").unwrap().comando,
+            Comando::Volume {
+                do_fone: true,
+                volume: 127
+            }
+        );
+        assert!(ler("volume fone 128").is_err());
+        assert!(ler("volume alto-falante 256").is_err());
+        assert!(ler("volume alto-falante").is_err());
         assert_eq!(ler("versao").unwrap().comando, Comando::Versao);
         assert!(ler("versao 1").is_err());
+    }
+
+    #[test]
+    fn audio_listar_tom_e_ouvir() {
+        assert_eq!(
+            ler("audio listar").unwrap().comando,
+            Comando::Audio(audio::Pedido::Listar)
+        );
+        assert_eq!(
+            ler("audio tom 3").unwrap().comando,
+            Comando::Audio(audio::Pedido::Tom {
+                canal: 3,
+                milissegundos: 1500,
+                hertz: 440
+            })
+        );
+        assert_eq!(
+            ler("audio tom 4 2000 60").unwrap().comando,
+            Comando::Audio(audio::Pedido::Tom {
+                canal: 4,
+                milissegundos: 2000,
+                hertz: 60
+            })
+        );
+        assert_eq!(
+            ler("audio ouvir").unwrap().comando,
+            Comando::Audio(audio::Pedido::Ouvir {
+                milissegundos: 3000
+            })
+        );
+        assert_eq!(
+            ler("audio ouvir 5000").unwrap().comando,
+            Comando::Audio(audio::Pedido::Ouvir {
+                milissegundos: 5000
+            })
+        );
+        assert!(ler("audio").is_err());
+        assert!(ler("audio tom").is_err());
+        assert!(ler("audio tom 0").is_err());
+        assert!(ler("audio tom esquerdo").is_err());
+        assert!(ler("audio tom 1 2 3 4").is_err());
+        assert!(ler("audio ouvir 0").is_err());
     }
 
     #[test]

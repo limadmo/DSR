@@ -16,6 +16,12 @@ const ID_USB: u8 = 0x01;
 const ID_BLUETOOTH: u8 = 0x31;
 const TAMANHO_CORPO: usize = 63;
 
+/// No Bluetooth, os 4 bits baixos do segundo byte dizem o que o relatório
+/// traz. Nos relatórios de estado capturados de um DualSense real valem 1.
+const MASCARA_DO_CONTEUDO_BLUETOOTH: u8 = 0x0F;
+/// O relatório traz áudio do microfone no lugar do estado do controle.
+const CONTEUDO_BLUETOOTH_AUDIO_DO_MICROFONE: u8 = 0x02;
+
 /// Motivo de um relatório de entrada não ter sido lido.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErroEntrada {
@@ -26,6 +32,12 @@ pub enum ErroEntrada {
     ModoReduzido,
     /// O CRC do relatório por Bluetooth não confere.
     CrcInvalido,
+    /// Relatório do Bluetooth que traz áudio do microfone, e não o estado do
+    /// controle. Não é defeito: quem lê o estado descarta e espera o próximo.
+    ///
+    /// A marca veio da leitura de projetos de terceiros. Ainda não foi vista
+    /// num controle real, porque o microfone por Bluetooth não foi ligado.
+    AudioDoMicrofone,
 }
 
 /// Lê um relatório de entrada, com o byte de identificador na frente.
@@ -34,12 +46,14 @@ pub enum ErroEntrada {
 ///
 /// # Errors
 ///
-/// Devolve [`ErroEntrada`] quando o relatório não é o completo ou está corrompido.
+/// Devolve [`ErroEntrada`] quando o relatório não é o completo, está
+/// corrompido ou traz áudio do microfone em vez do estado.
 pub fn interpretar(dados: &[u8]) -> Result<Entrada, ErroEntrada> {
     match dados.first() {
         Some(&ID_USB) if dados.len() == TAMANHO_USB => {
-            let corpo = dados[1..]
-                .first_chunk::<TAMANHO_CORPO>()
+            let corpo = dados
+                .get(1..)
+                .and_then(<[u8]>::first_chunk::<TAMANHO_CORPO>)
                 .ok_or(ErroEntrada::RelatorioDesconhecido)?;
             Ok(Entrada::do_corpo(Transporte::Usb, None, corpo))
         }
@@ -48,17 +62,24 @@ pub fn interpretar(dados: &[u8]) -> Result<Entrada, ErroEntrada> {
             let quadro = dados
                 .first_chunk::<TAMANHO_BLUETOOTH>()
                 .ok_or(ErroEntrada::RelatorioDesconhecido)?;
-            let (conteudo, crc) = quadro.split_at(TAMANHO_BLUETOOTH - 4);
-            let informado = u32::from_le_bytes([crc[0], crc[1], crc[2], crc[3]]);
-            if crc32_com_semente(SEMENTE_ENTRADA, conteudo) != informado {
+            let (conteudo, crc) = quadro
+                .split_last_chunk::<4>()
+                .ok_or(ErroEntrada::RelatorioDesconhecido)?;
+            if crc32_com_semente(SEMENTE_ENTRADA, conteudo) != u32::from_le_bytes(*crc) {
                 return Err(ErroEntrada::CrcInvalido);
             }
-            let corpo = quadro[2..]
-                .first_chunk::<TAMANHO_CORPO>()
+            // O CRC vem antes: sem ele não dá para confiar na marca.
+            let marca = quadro[1];
+            if marca & MASCARA_DO_CONTEUDO_BLUETOOTH == CONTEUDO_BLUETOOTH_AUDIO_DO_MICROFONE {
+                return Err(ErroEntrada::AudioDoMicrofone);
+            }
+            let corpo = quadro
+                .get(2..)
+                .and_then(<[u8]>::first_chunk::<TAMANHO_CORPO>)
                 .ok_or(ErroEntrada::RelatorioDesconhecido)?;
             Ok(Entrada::do_corpo(
                 Transporte::Bluetooth,
-                Some(quadro[1] >> 4),
+                Some(marca >> 4),
                 corpo,
             ))
         }
@@ -97,9 +118,25 @@ pub struct Entrada {
     pub direcional: Direcional,
     /// Botões.
     pub botoes: Botoes,
-    /// Giroscópio bruto, eixos x, y, z. Precisa de calibração.
+    /// Giroscópio bruto: giro em torno dos eixos x, y e z do controle, nessa
+    /// ordem (arfagem, guinada, rolagem). Precisa de calibração.
+    ///
+    /// Com o controle na posição de jogo (botões para cima, barra de luz para
+    /// longe do jogador), x aponta para a direita, y para cima e z para o
+    /// jogador. O giro positivo segue a regra da mão direita. Conferido num
+    /// DualSense real em 09/12/2026, com os valores calibrados:
+    ///
+    /// - levantar a frente do controle é arfagem positiva;
+    /// - girar no sentido anti-horário, visto de cima, é guinada positiva;
+    /// - baixar a empunhadura esquerda é rolagem positiva.
     pub giroscopio: [i16; 3],
     /// Acelerômetro bruto, eixos x, y, z. Precisa de calibração.
+    ///
+    /// Os eixos são os de [`Entrada::giroscopio`]. Parado, o controle marca
+    /// +1 g no eixo que aponta para cima. Conferido no mesmo controle e data,
+    /// com os valores calibrados: +1 g em y com o controle deitado, +1 g em x
+    /// com a empunhadura esquerda para baixo, e -1 g em z com a barra de luz
+    /// para cima.
     pub acelerometro: [i16; 3],
     /// Relógio dos sensores, em unidades de um terço de microssegundo.
     pub marca_de_tempo_dos_sensores: u32,
@@ -107,7 +144,9 @@ pub struct Entrada {
     pub toques: [Toque; 2],
     /// Bateria.
     pub bateria: Bateria,
-    /// Há fone ligado na saída do controle.
+    /// Há fone ligado na saída do controle. Conferido num DualSense real em
+    /// 09/12/2026: passou a verdadeiro ao plugar um fone de 3,5 mm e voltou a
+    /// falso ao tirar.
     pub fone_conectado: bool,
     /// Há microfone ligado na saída do controle.
     pub microfone_conectado: bool,
@@ -121,7 +160,6 @@ impl Entrada {
         contador_do_bluetooth: Option<u8>,
         c: &[u8; TAMANHO_CORPO],
     ) -> Self {
-        let i16_em = |i: usize| i16::from_le_bytes([c[i], c[i + 1]]);
         Self {
             transporte,
             analogico_esquerdo: Analogico { x: c[0], y: c[1] },
@@ -134,8 +172,8 @@ impl Entrada {
             botoes: Botoes {
                 bits: [c[7], c[8], c[9]],
             },
-            giroscopio: [i16_em(15), i16_em(17), i16_em(19)],
-            acelerometro: [i16_em(21), i16_em(23), i16_em(25)],
+            giroscopio: [i16_em!(c, 15), i16_em!(c, 17), i16_em!(c, 19)],
+            acelerometro: [i16_em!(c, 21), i16_em!(c, 23), i16_em!(c, 25)],
             marca_de_tempo_dos_sensores: u32::from_le_bytes([c[27], c[28], c[29], c[30]]),
             toques: [
                 Toque::dos_bytes([c[32], c[33], c[34], c[35]]),
@@ -307,7 +345,8 @@ impl Bateria {
     const fn do_status(status: u8) -> Self {
         let nivel = status & 0x0F;
         let estimado = {
-            let p = nivel * 10 + 5;
+            // No máximo 15 * 10 + 5: cabe em u8.
+            let p = nivel.saturating_mul(10).saturating_add(5);
             if p > 100 { 100 } else { p }
         };
         match status >> 4 {
@@ -452,6 +491,34 @@ mod testes {
         let mut r = quadro_bluetooth();
         r[10] ^= 0xFF;
         assert_eq!(interpretar(&r), Err(ErroEntrada::CrcInvalido));
+    }
+
+    /// Troca o segundo byte de um relatório por Bluetooth e refaz o CRC.
+    fn quadro_bluetooth_com_marca(marca: u8) -> [u8; TAMANHO_BLUETOOTH] {
+        let mut r = quadro_bluetooth();
+        r[1] = marca;
+        let crc = crc32_com_semente(SEMENTE_ENTRADA, &r[..TAMANHO_BLUETOOTH - 4]);
+        r[TAMANHO_BLUETOOTH - 4..].copy_from_slice(&crc.to_le_bytes());
+        r
+    }
+
+    #[test]
+    fn recusa_bluetooth_com_audio_do_microfone() {
+        // 4 bits baixos em 2: áudio do microfone, com qualquer contador.
+        for contador in 0..16u8 {
+            assert_eq!(
+                interpretar(&quadro_bluetooth_com_marca(contador << 4 | 0x02)),
+                Err(ErroEntrada::AudioDoMicrofone)
+            );
+        }
+        // 4 bits baixos em 1: estado, como nos relatórios do controle real.
+        let estado = interpretar(&quadro_bluetooth_com_marca(0x41)).unwrap();
+        assert_eq!(estado.contador_do_bluetooth, Some(4));
+        conferir_campos(&estado);
+        // O CRC é conferido antes da marca.
+        let mut corrompido = quadro_bluetooth_com_marca(0x42);
+        corrompido[10] ^= 0xFF;
+        assert_eq!(interpretar(&corrompido), Err(ErroEntrada::CrcInvalido));
     }
 
     #[test]

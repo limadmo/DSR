@@ -5,6 +5,8 @@
 //! ver os comandos.
 
 mod argumentos;
+mod audio;
+mod curso;
 mod descritor;
 mod dispositivo;
 mod envio;
@@ -43,9 +45,13 @@ fn executar(argumentos: &[String]) -> Result<(), Falha> {
             Ok(())
         }
         Comando::Listar => dispositivo::listar(),
+        Comando::Audio(pedido) => audio::executar(pedido),
         Comando::Ler { segundos } => leitura::executar(indice, segundos),
         Comando::Luz { cor, liberar } => envio::luz(indice, cor, liberar),
         Comando::Mudo { aceso } => envio::mudo(indice, aceso),
+        Comando::Microfone { mudo } => envio::microfone(indice, mudo),
+        Comando::Som { saida } => envio::som(indice, saida),
+        Comando::Volume { do_fone, volume } => envio::volume(indice, do_fone, volume),
         Comando::Versao => versao::executar(indice),
         Comando::Vibrar {
             milissegundos,

@@ -93,21 +93,20 @@ impl Calibracao {
             }
         }
 
-        let i16_em = |i: usize| i16::from_le_bytes([r[i], r[i + 1]]);
         // Soma de dois i16: no máximo 65536 em módulo.
-        let velocidade_2x = i32::from(i16_em(19)) + i32::from(i16_em(21));
+        let velocidade_2x = i32::from(i16_em!(r, 19)).saturating_add(i32::from(i16_em!(r, 21)));
         Ok(Self {
             // Viés em 1, 3 e 5; (mais, menos) em 7/9, 11/13 e 15/17.
             eixos_do_giroscopio: [
-                Eixo::do_giroscopio(velocidade_2x, i16_em(1), i16_em(7), i16_em(9)),
-                Eixo::do_giroscopio(velocidade_2x, i16_em(3), i16_em(11), i16_em(13)),
-                Eixo::do_giroscopio(velocidade_2x, i16_em(5), i16_em(15), i16_em(17)),
+                Eixo::do_giroscopio(velocidade_2x, i16_em!(r, 1), i16_em!(r, 7), i16_em!(r, 9)),
+                Eixo::do_giroscopio(velocidade_2x, i16_em!(r, 3), i16_em!(r, 11), i16_em!(r, 13)),
+                Eixo::do_giroscopio(velocidade_2x, i16_em!(r, 5), i16_em!(r, 15), i16_em!(r, 17)),
             ],
             // (mais, menos) em 23/25, 27/29 e 31/33.
             eixos_do_acelerometro: [
-                Eixo::do_acelerometro(i16_em(23), i16_em(25)),
-                Eixo::do_acelerometro(i16_em(27), i16_em(29)),
-                Eixo::do_acelerometro(i16_em(31), i16_em(33)),
+                Eixo::do_acelerometro(i16_em!(r, 23), i16_em!(r, 25)),
+                Eixo::do_acelerometro(i16_em!(r, 27), i16_em!(r, 29)),
+                Eixo::do_acelerometro(i16_em!(r, 31), i16_em!(r, 33)),
             ],
         })
     }
@@ -148,15 +147,17 @@ impl Eixo {
     fn do_giroscopio(velocidade_2x: i32, vies_lido: i16, mais: i16, menos: i16) -> Self {
         let vies_lido = i32::from(vies_lido);
         // Cada diferença tem no máximo 65535 em módulo; a soma cabe em i32.
-        let denominador =
-            (i32::from(mais) - vies_lido).abs() + (i32::from(menos) - vies_lido).abs();
+        let denominador = i32::from(mais)
+            .saturating_sub(vies_lido)
+            .saturating_abs()
+            .saturating_add(i32::from(menos).saturating_sub(vies_lido).saturating_abs());
         if denominador == 0 {
             return RESERVA_DO_GIROSCOPIO;
         }
         Self {
             vies: 0,
             // No máximo 65536 * 1024 = 2^26 em módulo.
-            numerador: velocidade_2x * GIROSCOPIO_UNIDADES_POR_GRAU_POR_SEGUNDO,
+            numerador: velocidade_2x.saturating_mul(GIROSCOPIO_UNIDADES_POR_GRAU_POR_SEGUNDO),
             denominador,
         }
     }
@@ -165,20 +166,20 @@ impl Eixo {
     /// negativo quando o controle tem `menos > mais`.
     fn do_acelerometro(mais: i16, menos: i16) -> Self {
         // No máximo 65535 em módulo.
-        let faixa_2g = i32::from(mais) - i32::from(menos);
+        let faixa_2g = i32::from(mais).saturating_sub(i32::from(menos));
         if faixa_2g == 0 {
             return RESERVA_DO_ACELEROMETRO;
         }
         Self {
             // A divisão trunca em direção a zero; o resultado sempre cabe em i16.
-            vies: i32::from(mais) - faixa_2g / 2,
+            vies: i32::from(mais).saturating_sub(faixa_2g / 2),
             numerador: 2 * ACELEROMETRO_UNIDADES_POR_G,
             denominador: faixa_2g,
         }
     }
 
     fn aplicar(self, bruto: i16) -> i32 {
-        let deslocado = i64::from(bruto) - i64::from(self.vies);
+        let deslocado = i64::from(bruto).saturating_sub(i64::from(self.vies));
         // No máximo 2^26 * 2^16 em módulo; a saturação é só garantia extra.
         let produto = i64::from(self.numerador).saturating_mul(deslocado);
         // `checked_div` só falha com denominador zero, que os construtores evitam.

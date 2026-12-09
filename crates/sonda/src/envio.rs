@@ -1,4 +1,5 @@
-//! Subcomandos de saída: `luz`, `vibrar`, `gatilho` e `leds`.
+//! Subcomandos de saída: `luz`, `mudo`, `microfone`, `som`, `volume`, `vibrar`,
+//! `gatilho` e `leds`.
 //!
 //! Cada um abre o controle, no Bluetooth lê a calibração antes (para tirar o
 //! controle do modo reduzido), monta o relatório com o núcleo e envia.
@@ -7,7 +8,7 @@ use std::thread;
 use std::time::Duration;
 
 use ds_nucleo::gatilho::EfeitoGatilho;
-use ds_nucleo::saida::{Cor, ModoDeVibracao, Saida};
+use ds_nucleo::saida::{Cor, ModoDeVibracao, Saida, SaidaDeAudio};
 
 use crate::argumentos::FORCA_MEDIA_DOS_MOTORES;
 use crate::dispositivo;
@@ -97,6 +98,22 @@ pub(crate) fn mudo(indice: Option<usize>, aceso: bool) -> Result<(), Falha> {
     Ok(())
 }
 
+/// Subcomando `microfone`: põe o microfone do controle no mudo ou tira do
+/// mudo. Não mexe na luz do botão, para o teste separar as duas coisas.
+pub(crate) fn microfone(indice: Option<usize>, mudo: bool) -> Result<(), Falha> {
+    let mut controle = dispositivo::abrir(indice)?;
+    controle.preparar_para_envio();
+    controle.enviar(
+        &Saida::nova().com_microfone_no_mudo(mudo),
+        "mudo do microfone",
+    )?;
+    println!(
+        "Pronto. O microfone do controle foi pedido {}; confira o estado com `ds-sonda ler`.",
+        if mudo { "no mudo" } else { "aberto" }
+    );
+    Ok(())
+}
+
 /// Subcomando `leds`.
 pub(crate) fn leds(indice: Option<usize>, leds: u8) -> Result<(), Falha> {
     let mut controle = dispositivo::abrir(indice)?;
@@ -107,6 +124,41 @@ pub(crate) fn leds(indice: Option<usize>, leds: u8) -> Result<(), Falha> {
         .collect();
     println!(
         "Pronto. Confira no controle, da esquerda para a direita: {acesos} (valor {leds} = 0b{leds:05b})."
+    );
+    Ok(())
+}
+
+/// Subcomando `som`: escolhe onde tocam os canais 1 e 2 do áudio do controle.
+/// Só o caminho; o volume é pedido à parte, com `volume`.
+pub(crate) fn som(indice: Option<usize>, saida: SaidaDeAudio) -> Result<(), Falha> {
+    let mut controle = dispositivo::abrir(indice)?;
+    controle.preparar_para_envio();
+    controle.enviar(&Saida::nova().com_saida_de_audio(saida), "caminho do áudio")?;
+    println!(
+        "Pronto. Áudio do controle pedido em: {}.",
+        match saida {
+            SaidaDeAudio::Fone => "fone, os dois canais",
+            SaidaDeAudio::FoneMono => "fone, só o canal 1",
+            SaidaDeAudio::FoneEAltoFalante => "canal 1 no fone e canal 2 no alto-falante",
+            SaidaDeAudio::AltoFalante => "alto-falante, só o canal 2",
+        }
+    );
+    Ok(())
+}
+
+/// Subcomando `volume`: muda o volume do alto-falante ou do fone do controle.
+pub(crate) fn volume(indice: Option<usize>, do_fone: bool, volume: u8) -> Result<(), Falha> {
+    let mut controle = dispositivo::abrir(indice)?;
+    controle.preparar_para_envio();
+    let saida = if do_fone {
+        Saida::nova().com_volume_do_fone(volume)
+    } else {
+        Saida::nova().com_volume_do_alto_falante(volume)
+    };
+    controle.enviar(&saida, "volume")?;
+    println!(
+        "Pronto. Volume do {} pedido em {volume}.",
+        if do_fone { "fone" } else { "alto-falante" }
     );
     Ok(())
 }

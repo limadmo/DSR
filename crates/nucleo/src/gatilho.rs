@@ -67,7 +67,7 @@ impl EfeitoGatilho {
         let mut parametros = [0u8; 10];
         parametros[0] = baixo;
         parametros[1] = alto;
-        parametros[2] = forca - 1;
+        parametros[2] = forca.saturating_sub(1);
         Ok(Self::bruto(MODO_ARMA, parametros))
     }
 
@@ -99,7 +99,7 @@ impl EfeitoGatilho {
     /// Empacota a mesma força em todas as zonas de `posicao` até o fundo:
     /// um bit por zona ativa e três bits de força por zona.
     fn zonas_a_partir_de(posicao: u8, forca: u8, frequencia: u8) -> [u8; 10] {
-        let valor = u32::from(forca - 1) & 0x07;
+        let valor = u32::from(forca.saturating_sub(1)) & 0x07;
         let mut ativas: u16 = 0;
         let mut forcas: u32 = 0;
         for zona in posicao..10 {

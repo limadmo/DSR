@@ -11,6 +11,7 @@ use ds_nucleo::calibracao::{
 use ds_nucleo::crc::{SEMENTE_CONFIGURACAO, SEMENTE_ENTRADA, crc32_com_semente};
 use ds_nucleo::entrada::{self, Botoes, Direcional, Entrada, ErroEntrada};
 
+use crate::curso::Curso;
 use crate::descritor::{self, TipoDeRelatorio};
 use crate::dispositivo::{self, Controle, TAMANHO_DO_BUFFER_DE_ENTRADA};
 use crate::falha::Falha;
@@ -76,14 +77,16 @@ enum Resultado {
     RelatorioDesconhecido,
     ModoReduzido,
     CrcInvalido,
+    AudioDoMicrofone,
 }
 
 impl Resultado {
-    const TODOS: [Self; 4] = [
+    const TODOS: [Self; 5] = [
         Self::Lido,
         Self::RelatorioDesconhecido,
         Self::ModoReduzido,
         Self::CrcInvalido,
+        Self::AudioDoMicrofone,
     ];
 
     fn de(resultado: &Result<Entrada, ErroEntrada>) -> Self {
@@ -92,6 +95,7 @@ impl Resultado {
             Err(ErroEntrada::RelatorioDesconhecido) => Self::RelatorioDesconhecido,
             Err(ErroEntrada::ModoReduzido) => Self::ModoReduzido,
             Err(ErroEntrada::CrcInvalido) => Self::CrcInvalido,
+            Err(ErroEntrada::AudioDoMicrofone) => Self::AudioDoMicrofone,
         }
     }
 
@@ -101,6 +105,7 @@ impl Resultado {
             Self::RelatorioDesconhecido => "RelatorioDesconhecido",
             Self::ModoReduzido => "ModoReduzido",
             Self::CrcInvalido => "CrcInvalido",
+            Self::AudioDoMicrofone => "AudioDoMicrofone",
         }
     }
 }
@@ -301,6 +306,8 @@ struct Acompanhamento {
     soma_do_relogio: u64,
     analogicos: [Faixa; 4],
     sensores: Sensores,
+    /// Menor e maior valor de cada coisa que se move.
+    curso: Curso,
     anterior: Option<Entrada>,
     ultimo_bruto: Vec<u8>,
     visivel: Option<EstadoVisivel>,
@@ -383,6 +390,7 @@ impl Acompanhamento {
             faixa.somar(valor);
         }
         self.sensores.somar(e, calibracao);
+        self.curso.somar(e, self.anterior.as_ref(), calibracao);
 
         let visivel = EstadoVisivel::de(e);
         if self.visivel != Some(visivel) {
@@ -486,6 +494,10 @@ pub(crate) fn executar(indice: Option<usize>, segundos: u64) -> Result<(), Falha
         let nota = if c.informativa { " (informativa)" } else { "" };
         println!("[{marca:^6}] {}{nota}: {}", c.nome, c.detalhe);
     }
+
+    println!();
+    println!("== Curso durante a leitura ==");
+    a.curso.imprimir();
 
     println!();
     match &a.anterior {

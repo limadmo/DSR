@@ -13,6 +13,11 @@ pub const SEMENTE_CONFIGURACAO: u8 = 0xA3;
 const POLINOMIO: u32 = 0xEDB8_8320;
 const TABELA: [u32; 256] = gerar_tabela();
 
+#[allow(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    reason = "só roda na compilação, para montar TABELA: um erro aqui para a compilação, não o driver"
+)]
 const fn gerar_tabela() -> [u32; 256] {
     let mut tabela = [0u32; 256];
     let mut i = 0;
@@ -33,6 +38,10 @@ const fn gerar_tabela() -> [u32; 256] {
     tabela
 }
 
+#[allow(
+    clippy::indexing_slicing,
+    reason = "o índice é mascarado com 0xFF e a tabela tem 256 posições: não há como sair dela"
+)]
 const fn avancar(crc: u32, byte: u8) -> u32 {
     TABELA[((crc ^ byte as u32) & 0xFF) as usize] ^ (crc >> 8)
 }

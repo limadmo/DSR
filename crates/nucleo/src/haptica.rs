@@ -2,9 +2,12 @@
 //!
 //! A háptica do DualSense são dois atuadores, um em cada empunhadura, movidos
 //! por um sinal de áudio. Por USB esse sinal vai nos canais 3 e 4 do áudio
-//! comum do controle, e este crate não participa. Por Bluetooth o controle
-//! não aparece como dispositivo de áudio: o sinal vai dentro de um relatório
-//! HID, em quadros de 32 amostras, e é isso que este módulo monta.
+//! comum do controle, e este crate não participa: conferido no controle real
+//! em 09/12/2026, um tom de 40 Hz no canal 3 tremeu só a empunhadura esquerda
+//! e no canal 4, só a direita, sem nenhum pedido de vibração por HID antes.
+//! Por Bluetooth o controle não aparece como dispositivo de áudio: o sinal vai
+//! dentro de um relatório HID, em quadros de 32 amostras, e é isso que este
+//! módulo monta.
 //!
 //! Conferido num DualSense real em 09/12/2026: um tom nos dois atuadores e em
 //! cada um em separado, com o primeiro valor de cada amostra no atuador
@@ -188,7 +191,7 @@ impl Fluxo {
     /// Monta o relatório do próximo quadro e avança a sequência e o contador.
     pub fn proximo(&mut self, quadro: &Quadro) -> [u8; TAMANHO] {
         let r = relatorio(self.sequencia, self.contador, quadro);
-        self.sequencia = (self.sequencia + 1) & 0x0F;
+        self.sequencia = self.sequencia.wrapping_add(1) & 0x0F;
         self.contador = self.contador.wrapping_add(1);
         r
     }
