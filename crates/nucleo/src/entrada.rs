@@ -75,7 +75,12 @@ pub struct Entrada {
     pub gatilho_esquerdo: u8,
     /// Curso do gatilho direito (R2), de 0 a 255.
     pub gatilho_direito: u8,
-    /// Contador que o controle incrementa a cada relatório.
+    /// Número de sequência do relatório. Só vale por USB.
+    ///
+    /// Conferido num DualSense real: por USB (09/12/2026) avança de um em um a
+    /// cada relatório e dá a volta em 255; por Bluetooth (08/12/2026) ficou
+    /// parado em 1 durante 1925 relatórios seguidos. Não use para detectar
+    /// relatório perdido quando o transporte for Bluetooth.
     pub sequencia: u8,
     /// Direcional digital.
     pub direcional: Direcional,

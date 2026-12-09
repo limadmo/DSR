@@ -36,6 +36,7 @@ const PARAMETROS_GATILHO_DIREITO: usize = 11;
 const MODO_GATILHO_ESQUERDO: usize = 21;
 const PARAMETROS_GATILHO_ESQUERDO: usize = 22;
 const VALIDADE_2: usize = 38;
+const CONFIGURACAO_DA_BARRA_DE_LUZ: usize = 41;
 const LEDS_DE_JOGADOR: usize = 43;
 const BARRA_DE_LUZ: usize = 44;
 
@@ -47,7 +48,11 @@ const VALIDADE_0_GATILHO_ESQUERDO: u8 = 0x08;
 const VALIDADE_1_LED_DO_MUDO: u8 = 0x01;
 const VALIDADE_1_BARRA_DE_LUZ: u8 = 0x04;
 const VALIDADE_1_LEDS_DE_JOGADOR: u8 = 0x10;
+const VALIDADE_2_CONFIGURACAO_DA_BARRA_DE_LUZ: u8 = 0x02;
 const VALIDADE_2_VIBRACAO_V2: u8 = 0x04;
+
+/// Valor de configuração que encerra a animação de início da barra de luz.
+const BARRA_DE_LUZ_ENCERRAR_ANIMACAO: u8 = 0x02;
 
 /// Os cinco LEDs de jogador ocupam os bits 0 a 4.
 const MASCARA_LEDS_DE_JOGADOR: u8 = 0x1F;
@@ -96,6 +101,7 @@ pub struct Saida {
     led_do_mudo: Option<bool>,
     gatilho_direito: Option<EfeitoGatilho>,
     gatilho_esquerdo: Option<EfeitoGatilho>,
+    liberar_barra_de_luz: bool,
 }
 
 impl Default for Saida {
@@ -115,6 +121,7 @@ impl Saida {
             led_do_mudo: None,
             gatilho_direito: None,
             gatilho_esquerdo: None,
+            liberar_barra_de_luz: false,
         }
     }
 
@@ -139,6 +146,20 @@ impl Saida {
     pub const fn com_barra_de_luz(self, cor: Cor) -> Self {
         Self {
             barra_de_luz: Some(cor),
+            ..self
+        }
+    }
+
+    /// Encerra a animação que o controle faz na barra de luz ao ligar.
+    ///
+    /// No Bluetooth o controle acende a barra sozinho ao conectar e ignora a
+    /// cor pedida até receber esta reconfiguração. Envie uma vez, logo depois
+    /// de abrir o controle e antes de [`Saida::com_barra_de_luz`]. No USB não
+    /// é necessário, mas não atrapalha.
+    #[must_use]
+    pub const fn com_barra_de_luz_liberada(self) -> Self {
+        Self {
+            liberar_barra_de_luz: true,
             ..self
         }
     }
@@ -253,6 +274,11 @@ impl Saida {
             comum[LEDS_DE_JOGADOR] = leds;
         }
 
+        if self.liberar_barra_de_luz {
+            comum[VALIDADE_2] |= VALIDADE_2_CONFIGURACAO_DA_BARRA_DE_LUZ;
+            comum[CONFIGURACAO_DA_BARRA_DE_LUZ] = BARRA_DE_LUZ_ENCERRAR_ANIMACAO;
+        }
+
         comum
     }
 }
@@ -261,7 +287,7 @@ impl Saida {
 ///
 /// Se não couber, não grava nada. Com os deslocamentos fixos deste arquivo
 /// sempre cabe, e os testes conferem cada um.
-fn gravar<const N: usize>(destino: &mut [u8], inicio: usize, origem: &[u8; N]) {
+pub(crate) fn gravar<const N: usize>(destino: &mut [u8], inicio: usize, origem: &[u8; N]) {
     if let Some(trecho) = destino
         .get_mut(inicio..)
         .and_then(<[u8]>::first_chunk_mut::<N>)
@@ -425,6 +451,15 @@ mod testes {
         confere_relatorios(&Saida::nova().com_led_do_mudo(true), &[(1, 0x01), (8, 1)]);
         // Apagado também é um pedido: o bit de validade liga e o byte fica 0.
         confere_relatorios(&Saida::nova().com_led_do_mudo(false), &[(1, 0x01)]);
+    }
+
+    #[test]
+    fn liberacao_da_barra_de_luz_sozinha() {
+        // Bit 1 da terceira validade e o valor 0x02 na configuração da barra.
+        confere_relatorios(
+            &Saida::nova().com_barra_de_luz_liberada(),
+            &[(38, 0x02), (41, 0x02)],
+        );
     }
 
     #[test]

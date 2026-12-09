@@ -30,10 +30,10 @@ cargo build -p ds-nucleo --target thumbv7em-none-eabihf
 
 A última linha prova que o núcleo compila sem biblioteca padrão.
 
-## Subagentes (dono, 08/12/2026)
+## Subagentes (dono, 08/12/2026; última troca em 09/12/2026)
 
-- A sessão principal orquestra; o trabalho paralelo vai para subagentes em Opus 5.5, esforço extra-alto.
-- Título de cada subagente: `(Opus 5.5) (Extra Alto) - <tarefa>`.
+- A sessão principal orquestra; o trabalho paralelo vai para subagentes em Opus 5.5, esforço médio. Histórico: Opus 5.5 extra-alto em 08/12/2026; Fable 5.2 extra-alto por algumas horas em 09/12/2026; vale a última.
+- Título de cada subagente: `(Opus 5.5) (Médio) - <tarefa>`.
 - Cada subagente escreve só nos arquivos da sua tarefa. Arquivos compartilhados (`Cargo.toml`, `lib.rs`, `CLAUDE.md`) ficam com a sessão principal.
 - Subagente não commita, não abre issue e não instala nada.
 

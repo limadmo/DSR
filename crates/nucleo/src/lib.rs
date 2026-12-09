@@ -16,6 +16,7 @@ pub mod calibracao;
 pub mod crc;
 pub mod entrada;
 pub mod gatilho;
+pub mod haptica;
 pub mod saida;
 
 /// Identificador de fabricante da Sony no USB e no Bluetooth.
