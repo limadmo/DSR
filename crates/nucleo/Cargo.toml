@@ -1,0 +1,9 @@
+[package]
+name = "ds-nucleo"
+description = "Protocolo do controle DualSense: leitura dos relatórios de entrada e montagem dos de saída. Sem biblioteca padrão, sem alocação e sem código de sistema."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

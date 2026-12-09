@@ -1,5 +1,48 @@
 # PS5-REVENGE
 
+## O que é
+
+Software para usar os recursos do controle de PS5 (DualSense): luz, vibração, gatilhos adaptáveis, sensores e háptica. Tem de funcionar em Windows, Linux e macOS e é feito para distribuir a outras pessoas.
+
+## Decisões de arquitetura (dono, 08/12/2026)
+
+Cada decisão está na issue indicada. Não mude nenhuma sem perguntar.
+
+- **Linguagem:** Rust, o mais puro possível (#1).
+- **Núcleo comum:** o protocolo do DualSense fica num crate `no_std` único, separado de qualquer código de sistema e testável sem driver (#5).
+- **Windows:** driver de kernel com `windows-drivers-rs`, levando o núcleo dentro (#1, #5). O tipo de driver ainda está em aberto na #2.
+- **Linux e macOS:** programa em modo usuário que fala HID com o controle, usando o mesmo núcleo (#5).
+- **Distribuição:** para outras pessoas. No Windows exige conta no programa de hardware da Microsoft e certificado EV (#3).
+- **Teste do driver:** sempre numa VM, nunca na máquina principal (#2, #4).
+
+## Desenvolvimento e teste são locais (dono, 08/12/2026)
+
+- Tudo é desenvolvido e testado na máquina, antes de qualquer commit.
+- **Não use o CI do GitHub.** A cota de Actions está estourada. Não crie arquivo em `.github/workflows` nem dependa de verificação remota.
+- A verificação de cada mudança é rodada à mão e o resultado vai na issue:
+
+```
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo build -p ds-nucleo --target thumbv7em-none-eabihf
+```
+
+A última linha prova que o núcleo compila sem biblioteca padrão.
+
+## Subagentes (dono, 08/12/2026)
+
+- A sessão principal orquestra; o trabalho paralelo vai para subagentes em Opus 5.5, esforço extra-alto.
+- Título de cada subagente: `(Opus 5.5) (Extra Alto) - <tarefa>`.
+- Cada subagente escreve só nos arquivos da sua tarefa. Arquivos compartilhados (`Cargo.toml`, `lib.rs`, `CLAUDE.md`) ficam com a sessão principal.
+- Subagente não commita, não abre issue e não instala nada.
+
+## Ambiente de build no Windows
+
+- Rust estável (`x86_64-pc-windows-msvc`), LLVM 17.0.6, Ferramentas de Build do Visual Studio 2022 com bibliotecas Spectre, SDK e WDK 26100, `cargo-wdk`.
+- `cargo wdk build` só funciona dentro do ambiente do Visual Studio (`vcvars64.bat`).
+- Não troque a versão do LLVM: é a que o `windows-drivers-rs` manda usar.
+
 ## Onde o trabalho fica
 
 O projeto é conduzido pelo GitHub (decisão do dono, 08/12/2026):
