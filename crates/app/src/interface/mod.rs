@@ -212,6 +212,15 @@ pub struct Aplicativo {
     gravar_em: Option<f64>,
     /// Problema ao ler ou gravar os ajustes.
     aviso_dos_ajustes: Option<String>,
+    /// Trocas de mudo pelo botão do controle que a interface já acompanhou.
+    apertos_do_mudo_vistos: u32,
+    /// Quedas com o medidor de voz ligado que a interface já acompanhou.
+    quedas_com_o_medidor_vistas: u32,
+    /// O medidor foi desligado por uma queda do controle.
+    aviso_do_medidor: bool,
+    /// Quando se olhou se a Steam estava aberta (relógio da interface), e a
+    /// resposta.
+    steam_aberta: (f64, bool),
 }
 
 impl Aplicativo {
@@ -333,6 +342,10 @@ impl Aplicativo {
             guardados,
             gravar_em: None,
             aviso_dos_ajustes,
+            apertos_do_mudo_vistos: 0,
+            quedas_com_o_medidor_vistas: 0,
+            aviso_do_medidor: false,
+            steam_aberta: (f64::NEG_INFINITY, false),
         };
         // O mouse ligado da última vez já começa ligado.
         if aplicativo.mouse_ligado {
@@ -361,15 +374,41 @@ impl Aplicativo {
         self.servico.enviar(Comando::Aplicar(self.desejado));
     }
 
+    /// Acompanha o botão de mudo do controle. O serviço já trocou o mudo e
+    /// a luz na hora; aqui a interface troca o seu lado, para mostrar e
+    /// guardar, e confirma com o serviço.
+    /// Acompanha as quedas do controle com o medidor de voz ligado: o
+    /// serviço já desligou o medidor; aqui a chave da interface desliga junto
+    /// e o aviso aparece.
+    fn acompanhar_o_medidor(&mut self) {
+        let quedas = self.servico.estado().quedas_com_o_medidor;
+        if quedas != self.quedas_com_o_medidor_vistas {
+            self.quedas_com_o_medidor_vistas = quedas;
+            self.desejado.medidor_de_voz = false;
+            self.aviso_do_medidor = true;
+        }
+    }
+
+    fn acompanhar_o_mudo(&mut self) {
+        let apertos = self.servico.estado().apertos_do_mudo;
+        let novos = apertos.wrapping_sub(self.apertos_do_mudo_vistos);
+        self.apertos_do_mudo_vistos = apertos;
+        if novos % 2 == 1 {
+            self.desejado.microfone_no_mudo = !self.desejado.microfone_no_mudo;
+            self.aplicar();
+        }
+    }
+
     /// Os ajustes como estão agora na interface.
     fn ajustes_agora(&self) -> Guardados {
         Guardados {
             tema: self.tema,
             luz: self.desejado.luz,
             leds_de_jogador: self.desejado.leds_de_jogador,
-            led_do_mudo: self.desejado.led_do_mudo,
+            microfone_no_mudo: self.desejado.microfone_no_mudo,
             gatilhos: self.gatilhos,
             audio: self.desejado.audio,
+            som_do_pc: self.desejado.som_do_pc,
             mouse_ligado: self.mouse_ligado,
             ajustes_do_mouse: self.ajustes_do_mouse,
         }
@@ -674,6 +713,8 @@ impl eframe::App for Aplicativo {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.esconder_janela(ctx);
         }
+        self.acompanhar_o_mudo();
+        self.acompanhar_o_medidor();
         if let Some(bandeja) = &mut self.bandeja {
             let (conectado, dica) = situacao_na_bandeja(&self.servico.estado());
             bandeja.mostrar(conectado, &dica);

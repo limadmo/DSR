@@ -26,6 +26,7 @@ mod ponteiro;
 mod preferencias;
 mod sensores;
 mod servico;
+mod som_do_pc;
 mod tema;
 
 use bandeja::Pedido;

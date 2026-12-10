@@ -10,10 +10,12 @@ mod curso;
 mod descritor;
 mod dispositivo;
 mod envio;
+mod escutar;
 mod falha;
 mod formato;
 mod haptica;
 mod leitura;
+mod tocar;
 mod versao;
 
 use std::process::ExitCode;
@@ -60,5 +62,7 @@ fn executar(argumentos: &[String]) -> Result<(), Falha> {
         Comando::Gatilho { nome, efeito } => envio::gatilho(indice, nome, efeito),
         Comando::Leds { leds } => envio::leds(indice, leds),
         Comando::Haptica(pedido) => haptica::executar(indice, pedido),
+        Comando::Tocar(pedido) => tocar::executar(indice, pedido),
+        Comando::Escutar { milissegundos } => escutar::executar(indice, milissegundos),
     }
 }

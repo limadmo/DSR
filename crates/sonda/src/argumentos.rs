@@ -2,10 +2,12 @@
 
 use ds_nucleo::gatilho::EfeitoGatilho;
 use ds_nucleo::saida::{Cor, ModoDeVibracao, SaidaDeAudio};
+use ds_nucleo::som::Destino;
 
 use crate::audio;
 use crate::falha::Falha;
 use crate::haptica::{AMPLITUDE_MAXIMA, AMPLITUDE_PADRAO, Junto, Lado, Pedido};
+use crate::tocar;
 
 /// Texto de ajuda.
 pub(crate) const AJUDA: &str = "\
@@ -38,6 +40,16 @@ Comandos:
                           --sem-neutro     não manda o estado neutro antes do tom
                           --lendo          lê os relatórios de entrada durante o tom
                           --com-comandos   manda cor e efeito de gatilho durante o tom
+  tocar [destino] [ms] [hz]
+                          experimento, só por Bluetooth: manda um tom em Opus ao
+                          controle; destino é alto-falante (padrão, sub-pacote 0x13),
+                          ps5 (0x15) ou fone (0x16); padrões: 2000 ms e 440 Hz.
+                          Opções só deste comando:
+                          --volume N       volume pedido ao controle (padrão: 100)
+                          --ambiente       no lugar do tom, um som ambiente sintetizado
+  escutar [ms]            experimento, só por Bluetooth: liga o microfone do controle,
+                          capta (padrão: 6000 ms), mede o nível e grava escuta.wav
+                          na pasta atual
   audio listar            mostra o áudio do controle (só existe por USB)
   audio tom <canal> [ms] [hz]
                           toca um tom num canal só da saída de áudio do controle;
@@ -65,6 +77,20 @@ const HAPTICA_HERTZ_PADRAO: u64 = 150;
 const HAPTICA_MILISSEGUNDOS_MAXIMO: u64 = 60_000;
 /// Maior frequência aceita: metade das 3000 amostras por segundo.
 const HAPTICA_HERTZ_MAXIMO: u64 = 1500;
+/// Milissegundos de captação quando `escutar` vem sem número.
+const ESCUTAR_MILISSEGUNDOS_PADRAO: u64 = 6000;
+/// Maior captação aceita em `escutar`, em milissegundos.
+const ESCUTAR_MILISSEGUNDOS_MAXIMO: u64 = 30_000;
+/// Milissegundos do tom quando `tocar` vem sem número.
+const TOCAR_MILISSEGUNDOS_PADRAO: u64 = 2000;
+/// Frequência do tom quando `tocar` vem sem ela.
+const TOCAR_HERTZ_PADRAO: u64 = 440;
+/// Maior tom aceito em `tocar`, em milissegundos.
+const TOCAR_MILISSEGUNDOS_MAXIMO: u64 = 30_000;
+/// Faixa de frequência aceita em `tocar`.
+const TOCAR_HERTZ_MINIMO: u64 = 50;
+/// Maior frequência aceita em `tocar`.
+const TOCAR_HERTZ_MAXIMO: u64 = 15_000;
 /// Milissegundos do tom de áudio quando `audio tom` vem sem número.
 const AUDIO_MILISSEGUNDOS_PADRAO: u64 = 1500;
 /// Frequência do tom de áudio quando `audio tom` vem sem ela.
@@ -140,6 +166,13 @@ pub(crate) enum Comando {
     },
     /// Manda um tom aos atuadores de háptica, por Bluetooth.
     Haptica(Pedido),
+    /// Manda um tom em Opus ao alto-falante ou ao fone, por Bluetooth.
+    Tocar(tocar::Pedido),
+    /// Capta o microfone do controle, por Bluetooth.
+    Escutar {
+        /// Por quanto tempo captar.
+        milissegundos: u64,
+    },
     /// Usa o dispositivo de áudio do controle, que só existe por USB.
     Audio(audio::Pedido),
     /// Mostra a ajuda.
@@ -168,6 +201,8 @@ pub(crate) fn interpretar(argumentos: &[String]) -> Result<Opcoes, Falha> {
     let mut sem_neutro = false;
     let mut lendo = false;
     let mut com_comandos = false;
+    let mut volume = None;
+    let mut ambiente = false;
     let mut posicionais: Vec<&str> = Vec::new();
     let mut resto = argumentos.iter();
     while let Some(argumento) = resto.next() {
@@ -211,6 +246,13 @@ pub(crate) fn interpretar(argumentos: &[String]) -> Result<Opcoes, Falha> {
                         })?,
                 );
             }
+            "--volume" => {
+                let valor = resto
+                    .next()
+                    .ok_or_else(|| Falha::uso("--volume precisa de um número"))?;
+                volume = Some(byte(valor, "--volume")?);
+            }
+            "--ambiente" => ambiente = true,
             "--sem-neutro" => sem_neutro = true,
             "--lendo" => lendo = true,
             "--com-comandos" => com_comandos = true,
@@ -319,6 +361,50 @@ pub(crate) fn interpretar(argumentos: &[String]) -> Result<Opcoes, Falha> {
                 junto,
             })
         }
+        "tocar" => {
+            let (destino, numeros) = match parametros {
+                [primeiro, resto @ ..] => match tocar::destino_do_nome(primeiro) {
+                    Some(destino) => (destino, resto),
+                    None => (Destino::AltoFalante, parametros),
+                },
+                [] => (Destino::AltoFalante, parametros),
+            };
+            let (duracao, frequencia) = match numeros {
+                [] => (&[][..], &[][..]),
+                [_] => (numeros, &[][..]),
+                [_, _] => numeros.split_at(1),
+                _ => {
+                    return Err(Falha::uso(
+                        "tocar recebe no máximo: destino, milissegundos e hertz",
+                    ));
+                }
+            };
+            Comando::Tocar(tocar::Pedido {
+                destino,
+                milissegundos: opcional(
+                    duracao,
+                    nome,
+                    TOCAR_MILISSEGUNDOS_PADRAO,
+                    1..=TOCAR_MILISSEGUNDOS_MAXIMO,
+                )?,
+                hertz: opcional(
+                    frequencia,
+                    nome,
+                    TOCAR_HERTZ_PADRAO,
+                    TOCAR_HERTZ_MINIMO..=TOCAR_HERTZ_MAXIMO,
+                )?,
+                volume: volume.unwrap_or(tocar::VOLUME_PADRAO),
+                ambiente,
+            })
+        }
+        "escutar" => Comando::Escutar {
+            milissegundos: opcional(
+                parametros,
+                nome,
+                ESCUTAR_MILISSEGUNDOS_PADRAO,
+                1..=ESCUTAR_MILISSEGUNDOS_MAXIMO,
+            )?,
+        },
         "mudo" => match parametros {
             ["aceso"] => Comando::Mudo { aceso: true },
             ["apagado"] => Comando::Mudo { aceso: false },
@@ -392,6 +478,9 @@ pub(crate) fn interpretar(argumentos: &[String]) -> Result<Opcoes, Falha> {
         return Err(Falha::uso(
             "--amplitude, --sem-neutro, --lendo e --com-comandos só valem para haptica",
         ));
+    }
+    if (volume.is_some() || ambiente) && !matches!(comando, Comando::Tocar(_)) {
+        return Err(Falha::uso("--volume e --ambiente só valem para tocar"));
     }
     Ok(Opcoes { indice, comando })
 }
@@ -616,6 +705,66 @@ mod testes {
         assert!(ler("haptica direito 500 9999").is_err());
         assert!(ler("haptica cima").is_err());
         assert!(ler("haptica ambos 1 2 3").is_err());
+    }
+
+    #[test]
+    fn tocar_aceita_destino_duracao_frequencia_e_volume() {
+        let pedido = |destino, milissegundos, hertz, volume| {
+            Comando::Tocar(tocar::Pedido {
+                destino,
+                milissegundos,
+                hertz,
+                volume,
+                ambiente: false,
+            })
+        };
+        assert_eq!(
+            ler("tocar").unwrap().comando,
+            pedido(Destino::AltoFalante, 2000, 440, 100)
+        );
+        assert_eq!(
+            ler("tocar ps5 1000 880 --volume 80").unwrap().comando,
+            pedido(Destino::FoneEAltoFalante, 1000, 880, 80)
+        );
+        assert_eq!(
+            ler("tocar fone 500").unwrap().comando,
+            pedido(Destino::Fone, 500, 440, 100)
+        );
+        assert!(ler("tocar 30001").is_err());
+        assert!(ler("tocar alto-falante 500 20").is_err());
+        assert!(ler("tocar caixa").is_err());
+        assert!(ler("tocar --volume").is_err());
+        assert!(ler("haptica --volume 50").is_err());
+        assert_eq!(
+            ler("tocar 8000 --ambiente").unwrap().comando,
+            Comando::Tocar(tocar::Pedido {
+                destino: Destino::AltoFalante,
+                milissegundos: 8000,
+                hertz: 440,
+                volume: 100,
+                ambiente: true,
+            })
+        );
+        assert!(ler("luz 0 0 255 --ambiente").is_err());
+    }
+
+    #[test]
+    fn escutar_com_e_sem_duracao() {
+        assert_eq!(
+            ler("escutar").unwrap().comando,
+            Comando::Escutar {
+                milissegundos: 6000
+            }
+        );
+        assert_eq!(
+            ler("escutar 3000").unwrap().comando,
+            Comando::Escutar {
+                milissegundos: 3000
+            }
+        );
+        assert!(ler("escutar 0").is_err());
+        assert!(ler("escutar 30001").is_err());
+        assert!(ler("escutar 1 2").is_err());
     }
 
     #[test]

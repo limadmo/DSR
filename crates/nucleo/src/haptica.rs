@@ -68,7 +68,7 @@ pub const AMOSTRAS_POR_QUADRO: usize = 32;
 /// a 3000 por segundo, cerca de 10,667 ms.
 pub const NANOSSEGUNDOS_POR_QUADRO: u64 = 10_666_667;
 
-const BYTES_POR_QUADRO: usize = AMOSTRAS_POR_QUADRO * 2;
+pub(crate) const BYTES_POR_QUADRO: usize = AMOSTRAS_POR_QUADRO * 2;
 const INICIO_DO_CONTROLE: usize = 2;
 const INICIO_DA_HAPTICA: usize = 11;
 const INICIO_DO_QUADRO: usize = INICIO_DA_HAPTICA + 2;
@@ -77,10 +77,11 @@ const INICIO_DO_CRC: usize = TAMANHO - 4;
 /// Sub-pacote de controle: identificador 0x11, com byte de tamanho.
 const CABECALHO_DO_CONTROLE: u8 = 0x91;
 /// Sub-pacote de háptica: identificador 0x12, com byte de tamanho.
-const CABECALHO_DA_HAPTICA: u8 = 0x92;
+pub(crate) const CABECALHO_DA_HAPTICA: u8 = 0x92;
 /// Sub-pacote de controle sem o contador: cabeçalho, tamanho e os seis bytes
 /// de significado desconhecido que funcionaram no controle real.
-const CONTROLE_SEM_CONTADOR: [u8; 8] = [CABECALHO_DO_CONTROLE, 7, 0xFE, 0, 0, 0, 0, 0xFF];
+pub(crate) const CONTROLE_SEM_CONTADOR: [u8; 8] =
+    [CABECALHO_DO_CONTROLE, 7, 0xFE, 0, 0, 0, 0, 0xFF];
 const CONTADOR: usize = INICIO_DO_CONTROLE + CONTROLE_SEM_CONTADOR.len();
 
 /// Um instante do sinal: um valor para cada atuador, de -128 a 127.
@@ -129,7 +130,7 @@ impl Quadro {
     }
 
     /// Como o quadro vai no relatório: esquerda e direita intercaladas.
-    fn bytes(&self) -> [u8; BYTES_POR_QUADRO] {
+    pub(crate) fn bytes(&self) -> [u8; BYTES_POR_QUADRO] {
         let mut bytes = [0u8; BYTES_POR_QUADRO];
         let (pares, _) = bytes.as_chunks_mut::<2>();
         for (par, amostra) in pares.iter_mut().zip(&self.amostras) {

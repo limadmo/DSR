@@ -16,8 +16,13 @@ eframe = "0.38.0"
 enigo = "0.6.1"
 tray-icon = { version = "0.28.0", default-features = false, features = ["ksni"] }
 
-# Começar com o sistema: a entrada "Run" do registro, com API segura.
 [target.'cfg(windows)'.dependencies]
+# Som do PC no controle (issue 30): captura da saída de som padrão e Opus.
+# Os mesmos crates que a sonda já usa (issue 29). O Opus compila o libopus em
+# C: precisa do cmake no PATH.
+cpal = "0.18.2"
+opus = "0.4.0"
+# Começar com o sistema: a entrada "Run" do registro, com API segura.
 windows-registry = "0.101.0"
 
 [lints]

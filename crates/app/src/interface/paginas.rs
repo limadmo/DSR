@@ -13,12 +13,14 @@ use super::{
     Aplicativo, Pagina, QUADRO_DA_ANIMACAO, nome_do_estado_da_bateria, nome_do_transporte,
 };
 use crate::desenho::{self, Cena, cartao, etiqueta, nota};
+use crate::dualsense::COR_DO_MUDO;
 use crate::icones::Icone;
 use crate::inicio;
 use crate::luz::EfeitoDeLuz;
 use crate::preferencias;
 use crate::sensores::Leitura;
-use crate::servico::{Comando, Conexao, Desejado, Estado};
+use crate::servico::{Comando, Conexao, Desejado, Estado, SituacaoDoSom};
+use crate::som_do_pc::{self, VOLUME_MAXIMO};
 use crate::tema::{self, Tema};
 
 /// Quanto dura a vibração de teste.
@@ -77,6 +79,36 @@ fn conectado(ui: &mut Ui, estado: &Estado) -> bool {
             ui.add_space(12.0);
             false
         }
+    }
+}
+
+/// Barra do medidor de voz. O nível vai em decibéis, de -60 dB a 0 dB, para a
+/// voz normal ocupar o meio da barra. Sem voz chegando, a barra fica vazia
+/// com o aviso de espera.
+fn barra_de_voz(ui: &mut Ui, voz: Option<f32>) {
+    const PISO_EM_DB: f32 = -60.0;
+    let p = tema::paleta(ui);
+    let largura = ui.available_width().min(520.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(largura, 14.0), Sense::hover());
+    let pintor = ui.painter();
+    pintor.rect_filled(rect, 7.0, p.borda);
+    let fracao = voz.map_or(0.0, |nivel| {
+        let db = 20.0 * nivel.max(1e-6).log10();
+        ((db - PISO_EM_DB) / -PISO_EM_DB).clamp(0.0, 1.0)
+    });
+    if fracao > 0.0 {
+        let mut cheio = rect;
+        cheio.set_width(rect.width() * fracao);
+        let cor = if fracao > 0.9 {
+            tema::AMBAR
+        } else {
+            tema::VERDE
+        };
+        pintor.rect_filled(cheio, 7.0, cor);
+    }
+    ui.add_space(4.0);
+    if voz.is_none() {
+        nota(ui, "Esperando a voz chegar do controle…");
     }
 }
 
@@ -154,7 +186,7 @@ impl Aplicativo {
                 rastros: &self.rastros,
                 cor_da_luz,
                 leds_de_jogador: self.desejado.leds_de_jogador,
-                led_do_mudo: self.desejado.led_do_mudo,
+                led_do_mudo: self.desejado.microfone_no_mudo,
                 botao_xbox: false,
                 inclinacao: [0.0; 2],
                 tremor,
@@ -303,25 +335,22 @@ impl Aplicativo {
     pub(super) fn pagina_luz(&mut self, ui: &mut Ui, estado: &Estado) {
         let padrao = Desejado::PADRAO;
         let no_padrao = self.desejado.luz == padrao.luz
-            && self.desejado.leds_de_jogador == padrao.leds_de_jogador
-            && self.desejado.led_do_mudo == padrao.led_do_mudo;
+            && self.desejado.leds_de_jogador == padrao.leds_de_jogador;
         let mut mudou = false;
         desenho::cabecalho_com_lado(
             ui,
             "Luz",
-            "Cor e efeito da barra de luz, LEDs de jogador e LED do mudo.",
+            "Cor e efeito da barra de luz e LEDs de jogador.",
             |ui| {
                 if ui
                     .add_enabled(!no_padrao, egui::Button::new("Restaurar o padrão"))
                     .on_hover_text(
-                        "Volta ao azul fixo com brilho de 100%, ao LED de jogador do meio e ao \
-                         mudo apagado.",
+                        "Volta ao azul fixo com brilho de 100% e ao LED de jogador do meio.",
                     )
                     .clicked()
                 {
                     self.desejado.luz = padrao.luz;
                     self.desejado.leds_de_jogador = padrao.leds_de_jogador;
-                    self.desejado.led_do_mudo = padrao.led_do_mudo;
                     mudou = true;
                 }
             },
@@ -335,7 +364,7 @@ impl Aplicativo {
                 rastros: &self.rastros,
                 cor_da_luz,
                 leds_de_jogador: self.desejado.leds_de_jogador,
-                led_do_mudo: self.desejado.led_do_mudo,
+                led_do_mudo: self.desejado.microfone_no_mudo,
                 botao_xbox: false,
                 inclinacao: [0.0; 2],
                 tremor: 0.0,
@@ -453,13 +482,6 @@ impl Aplicativo {
                     }
                 }
             });
-            ui.add_space(6.0);
-            mudou |= desenho::linha_com_chave(
-                ui,
-                "LED do mudo",
-                "A luz laranja do botão de mudo.",
-                &mut self.desejado.led_do_mudo,
-            );
         });
 
         if mudou {
@@ -686,7 +708,7 @@ impl Aplicativo {
                 rastros: &self.rastros,
                 cor_da_luz,
                 leds_de_jogador: self.desejado.leds_de_jogador,
-                led_do_mudo: self.desejado.led_do_mudo,
+                led_do_mudo: self.desejado.microfone_no_mudo,
                 botao_xbox: false,
                 inclinacao: movimento.inclinacao,
                 tremor: 0.0,
@@ -762,6 +784,10 @@ impl Aplicativo {
         if !conectado(ui, estado) {
             return;
         }
+        let Conexao::Conectado(aparelho) = &estado.conexao else {
+            return;
+        };
+        let bluetooth = aparelho.transporte == Transporte::Bluetooth;
         if let Some(entrada) = &estado.entrada {
             cartao(ui, "", |ui| {
                 ui.horizontal(|ui| {
@@ -788,30 +814,140 @@ impl Aplicativo {
             });
             ui.add_space(12.0);
         }
-        let Conexao::Conectado(aparelho) = &estado.conexao else {
-            return;
-        };
-        if aparelho.transporte == Transporte::Bluetooth {
-            cartao(ui, "Pelo Bluetooth, ainda não", |ui| {
-                ui.label(
-                    "Pelo Bluetooth o som vai comprimido dentro dos relatórios do controle, e \
-                     isso ainda está em estudo. Pelo cabo USB, o controle aparece no sistema \
-                     como placa de som e estes ajustes funcionam.",
-                );
-            });
-            return;
-        }
 
         let mut mudou = false;
-        cartao(ui, "", |ui| {
-            mudou |= desenho::linha_com_chave(
+        cartao(ui, "Microfone", |ui| {
+            let mut ligado = !self.desejado.microfone_no_mudo;
+            if desenho::linha_com_chave(
                 ui,
-                "Microfone no mudo",
-                "O microfone embutido do controle.",
-                &mut self.audio.microfone_no_mudo,
-            );
+                "Microfone ligado",
+                "O botão de mudo do controle faz o mesmo. Desligado, a luz laranja do botão \
+                 acende.",
+                &mut ligado,
+            ) {
+                self.desejado.microfone_no_mudo = !ligado;
+                mudou = true;
+            }
+            ui.add_space(6.0);
+            if ligado {
+                etiqueta(ui, "Ligado", Some(tema::VERDE));
+            } else {
+                etiqueta(ui, "Desligado (no mudo)", Some(COR_DO_MUDO));
+            }
+            if bluetooth {
+                ui.add_space(10.0);
+                mudou |= self.medidor_de_voz(ui, estado, ligado);
+            }
         });
         ui.add_space(12.0);
+
+        if bluetooth {
+            mudou |= self.cartao_do_som_do_pc(ui, estado);
+        } else {
+            mudou |= self.cartao_da_saida_de_som(ui);
+        }
+        if mudou {
+            self.aplicar();
+        }
+    }
+
+    /// Pelo Bluetooth: a chave do medidor de voz, a barra com o nível e o
+    /// aviso sobre a Steam. Diz se algo mudou.
+    fn medidor_de_voz(&mut self, ui: &mut Ui, estado: &Estado, microfone_ligado: bool) -> bool {
+        if !cfg!(windows) {
+            nota(ui, "O medidor de voz, por enquanto, só existe no Windows.");
+            return false;
+        }
+        // Ler o registro a cada quadro seria desperdício: uma vez por segundo.
+        let agora = ui.input(|i| i.time);
+        if agora - self.steam_aberta.0 >= 1.0 {
+            self.steam_aberta = (agora, som_do_pc::steam_aberta());
+        }
+        let steam_aberta = self.steam_aberta.1;
+        ui.ctx().request_repaint_after(Duration::from_secs(1));
+
+        let antes = self.desejado.medidor_de_voz;
+        let mudou = desenho::linha_com_chave(
+            ui,
+            "Medidor de voz",
+            "Mostra o nível da sua voz no microfone do controle. Desliga sozinho ao fechar o \
+             aplicativo.",
+            &mut self.desejado.medidor_de_voz,
+        );
+        if mudou && self.desejado.medidor_de_voz && !antes {
+            self.aviso_do_medidor = false;
+        }
+        if steam_aberta {
+            etiqueta(ui, "A Steam está aberta", Some(COR_DO_MUDO));
+        }
+        nota(
+            ui,
+            "Feche a Steam antes de ligar o medidor: com ela aberta, o controle desliga. A voz \
+             ainda não vai para o Discord nem para os jogos.",
+        );
+        if self.aviso_do_medidor {
+            nota(
+                ui,
+                "O controle desligou com o medidor ligado, e o medidor foi desligado. Feche a \
+                 Steam e ligue de novo.",
+            );
+        }
+        if self.desejado.medidor_de_voz {
+            ui.add_space(6.0);
+            barra_de_voz(ui, estado.voz);
+            if !microfone_ligado {
+                nota(ui, "O microfone está no mudo: a barra fica parada.");
+            }
+        }
+        mudou
+    }
+
+    /// Pelo Bluetooth: a chave que manda o som do PC ao alto-falante do
+    /// controle, com o volume. Diz se algo mudou.
+    fn cartao_do_som_do_pc(&mut self, ui: &mut Ui, estado: &Estado) -> bool {
+        let mut mudou = false;
+        cartao(ui, "Som do PC no controle", |ui| {
+            if !cfg!(windows) {
+                ui.label("Por enquanto, só no Windows.");
+                return;
+            }
+            let som = &mut self.desejado.som_do_pc;
+            mudou |= desenho::linha_com_chave(
+                ui,
+                "Tocar o som do PC no controle",
+                "O alto-falante do controle toca o que sai na saída de som padrão do Windows. \
+                 O som continua saindo também no PC.",
+                &mut som.ligado,
+            );
+            ui.add_space(6.0);
+            match &estado.som_do_pc {
+                SituacaoDoSom::Desligado => etiqueta(ui, "Desligado", None),
+                SituacaoDoSom::Silencio => etiqueta(ui, "Ligado, esperando som do PC", None),
+                SituacaoDoSom::Tocando => etiqueta(ui, "Tocando", Some(tema::VERDE)),
+                SituacaoDoSom::Falhou(motivo) => {
+                    etiqueta(ui, "Não funcionou", Some(COR_DO_MUDO));
+                    nota(ui, motivo);
+                }
+            }
+            mudou |= desenho::deslizante(
+                ui,
+                egui::Slider::new(&mut som.volume, 0..=VOLUME_MAXIMO),
+                "volume",
+            )
+            .changed();
+            nota(
+                ui,
+                "O controle não aparece como saída de som no Windows: é o aplicativo que copia \
+                 o som para ele, com um pequeno atraso.",
+            );
+        });
+        mudou
+    }
+
+    /// Pelo cabo, o controle é uma placa de som do sistema: para onde vai o
+    /// som e os volumes. Diz se algo mudou.
+    fn cartao_da_saida_de_som(&mut self, ui: &mut Ui) -> bool {
+        let mut mudou = false;
         cartao(ui, "Saída de som", |ui| {
             ui.horizontal_wrapped(|ui| {
                 for (saida, nome) in [
@@ -844,8 +980,8 @@ impl Aplicativo {
         });
         if mudou {
             self.desejado.audio = Some(self.audio);
-            self.aplicar();
         }
+        mudou
     }
 
     pub(super) fn pagina_temas(&mut self, ui: &mut Ui) {

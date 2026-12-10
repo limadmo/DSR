@@ -13,6 +13,7 @@ ds-nucleo = { path = "../nucleo" }
 # Implementação em Rust sobre windows-sys, sem a biblioteca hidapi em C.
 # Por ora a sonda só compila no Windows; Linux e macOS ficam para as cascas.
 hidapi = { version = "2.6.7", default-features = false, features = ["windows-native"] }
+opus = "0.4.0"
 
 [lints]
 workspace = true

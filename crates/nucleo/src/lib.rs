@@ -46,7 +46,9 @@ pub mod crc;
 pub mod entrada;
 pub mod gatilho;
 pub mod haptica;
+pub mod microfone;
 pub mod saida;
+pub mod som;
 pub mod toque;
 pub mod versao;
 

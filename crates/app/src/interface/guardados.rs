@@ -1,5 +1,5 @@
-//! Ajustes que valem entre aberturas (issue 26): tema, luz, LEDs, gatilhos,
-//! áudio e touchpad.
+//! Ajustes que valem entre aberturas (issue 26): tema, luz, LEDs, mudo do
+//! microfone, gatilhos, áudio, som do PC no controle e touchpad.
 //!
 //! Ficam no arquivo `ajustes.txt`, na pasta de configuração do aplicativo (a
 //! mesma do [`crate::inicio`]), em texto simples: uma linha `chave = valor`
@@ -20,7 +20,8 @@ use ds_nucleo::toque::{Ajustes, SENSIBILIDADE_MAXIMA, SENSIBILIDADE_MINIMA};
 
 use super::gatilhos::{EscolhaDeGatilho, TipoDeEfeito};
 use crate::luz::{EfeitoDeLuz, Luz};
-use crate::servico::{Audio, Desejado};
+use crate::servico::{Audio, Desejado, SomDoPc};
+use crate::som_do_pc::VOLUME_MAXIMO;
 use crate::tema::Tema;
 
 /// Nome do arquivo na pasta de configuração.
@@ -28,7 +29,6 @@ pub const ARQUIVO: &str = "ajustes.txt";
 
 /// Áudio mostrado enquanto o aplicativo ainda não mexeu no do controle.
 pub const AUDIO_PADRAO: Audio = Audio {
-    microfone_no_mudo: false,
     saida: SaidaDeAudio::Fone,
     volume_do_alto_falante: 160,
     volume_do_fone: 64,
@@ -72,12 +72,14 @@ pub struct Guardados {
     pub luz: Luz,
     /// LEDs de jogador, bits 0 a 4.
     pub leds_de_jogador: u8,
-    /// LED do botão de mudo aceso.
-    pub led_do_mudo: bool,
+    /// Microfone do controle no mudo, com a luz do botão acesa.
+    pub microfone_no_mudo: bool,
     /// Escolha de L2 e de R2, como na aba Gatilhos.
     pub gatilhos: [EscolhaDeGatilho; 2],
     /// Áudio, se a pessoa mexeu nele. `None`: o controle fica com o dele.
     pub audio: Option<Audio>,
+    /// Som do PC no alto-falante do controle, pelo Bluetooth.
+    pub som_do_pc: SomDoPc,
     /// Touchpad como mouse.
     pub mouse_ligado: bool,
     /// Sensibilidade, rolagem e cliques do mouse.
@@ -91,9 +93,10 @@ impl Default for Guardados {
             tema: Tema::Sistema,
             luz: padrao.luz,
             leds_de_jogador: padrao.leds_de_jogador,
-            led_do_mudo: padrao.led_do_mudo,
+            microfone_no_mudo: padrao.microfone_no_mudo,
             gatilhos: [EscolhaDeGatilho::default(); 2],
             audio: padrao.audio,
+            som_do_pc: padrao.som_do_pc,
             mouse_ligado: false,
             ajustes_do_mouse: Ajustes::PADRAO,
         }
@@ -106,10 +109,14 @@ impl Guardados {
         Desejado {
             luz: self.luz,
             leds_de_jogador: self.leds_de_jogador,
-            led_do_mudo: self.led_do_mudo,
+            microfone_no_mudo: self.microfone_no_mudo,
             gatilho_esquerdo: self.gatilhos[0].efeito(),
             gatilho_direito: self.gatilhos[1].efeito(),
             audio: self.audio,
+            som_do_pc: self.som_do_pc,
+            // O medidor liga o microfone e pode derrubar o controle com a
+            // Steam aberta: começa sempre desligado.
+            medidor_de_voz: false,
         }
     }
 
@@ -149,7 +156,7 @@ impl Guardados {
             format!("luz.velocidade = {}", self.luz.velocidade),
             format!("luz.brilho = {}", self.luz.brilho),
             format!("leds_de_jogador = {}", self.leds_de_jogador),
-            format!("led_do_mudo = {}", sim_ou_nao(self.led_do_mudo)),
+            format!("microfone_no_mudo = {}", sim_ou_nao(self.microfone_no_mudo)),
         ];
         for (prefixo, escolha) in GATILHOS.iter().zip(&self.gatilhos) {
             linhas.extend([
@@ -168,16 +175,14 @@ impl Guardados {
         let audio = self.audio.unwrap_or(AUDIO_PADRAO);
         linhas.extend([
             format!("audio = {}", sim_ou_nao(self.audio.is_some())),
-            format!(
-                "audio.microfone_no_mudo = {}",
-                sim_ou_nao(audio.microfone_no_mudo)
-            ),
             format!("audio.saida = {}", nome(&SAIDAS_DE_AUDIO, audio.saida)),
             format!(
                 "audio.volume_do_alto_falante = {}",
                 audio.volume_do_alto_falante
             ),
             format!("audio.volume_do_fone = {}", audio.volume_do_fone),
+            format!("som_do_pc = {}", sim_ou_nao(self.som_do_pc.ligado)),
+            format!("som_do_pc.volume = {}", self.som_do_pc.volume),
         ]);
         let mouse = self.ajustes_do_mouse;
         linhas.extend([
@@ -240,14 +245,15 @@ impl Guardados {
             "luz.velocidade" => trocar(&mut self.luz.velocidade, numero(valor)),
             "luz.brilho" => trocar(&mut self.luz.brilho, numero(valor)),
             "leds_de_jogador" => trocar(&mut self.leds_de_jogador, numero(valor)),
-            "led_do_mudo" => trocar(&mut self.led_do_mudo, booleano(valor)),
+            "microfone_no_mudo" => trocar(&mut self.microfone_no_mudo, booleano(valor)),
             "audio" => trocar(com_audio, booleano(valor)),
-            "audio.microfone_no_mudo" => trocar(&mut audio.microfone_no_mudo, booleano(valor)),
             "audio.saida" => trocar(&mut audio.saida, valor_de(&SAIDAS_DE_AUDIO, valor)),
             "audio.volume_do_alto_falante" => {
                 trocar(&mut audio.volume_do_alto_falante, numero(valor));
             }
             "audio.volume_do_fone" => trocar(&mut audio.volume_do_fone, numero(valor)),
+            "som_do_pc" => trocar(&mut self.som_do_pc.ligado, booleano(valor)),
+            "som_do_pc.volume" => trocar(&mut self.som_do_pc.volume, numero(valor)),
             "mouse" => trocar(&mut self.mouse_ligado, booleano(valor)),
             "mouse.sensibilidade" => trocar(&mut mouse.sensibilidade, numero(valor)),
             "mouse.aceleracao" => trocar(&mut mouse.aceleracao, booleano(valor)),
@@ -281,6 +287,7 @@ impl Guardados {
         self.luz.velocidade = self.luz.velocidade.clamp(1, 10);
         self.luz.brilho = self.luz.brilho.min(100);
         self.leds_de_jogador &= 0x1F;
+        self.som_do_pc.volume = self.som_do_pc.volume.min(VOLUME_MAXIMO);
         for escolha in &mut self.gatilhos {
             escolha.corrigir();
         }
@@ -379,13 +386,16 @@ mod testes {
                 brilho: 40,
             },
             leds_de_jogador: 0b1_0001,
-            led_do_mudo: true,
+            microfone_no_mudo: true,
             audio: Some(Audio {
-                microfone_no_mudo: true,
                 saida: SaidaDeAudio::AltoFalante,
                 volume_do_alto_falante: 200,
                 volume_do_fone: 10,
             }),
+            som_do_pc: SomDoPc {
+                ligado: true,
+                volume: 40,
+            },
             mouse_ligado: true,
             ajustes_do_mouse: Ajustes {
                 sensibilidade: 250,
@@ -430,12 +440,13 @@ mod testes {
             luz.brilho = 250\n\
             luz.velocidade = 0\n\
             leds_de_jogador = 255\n\
-            led_do_mudo = talvez\n\
+            microfone_no_mudo = talvez\n\
             l2.tipo = arma\n\
             l2.inicio = 9\n\
             x9.tipo = arma\n\
             linha sem igual\n\
             chave.nova.de.outra.versao = 1\n\
+            som_do_pc.volume = 250\n\
             mouse.sensibilidade = 9999\n";
         let g = Guardados::de_texto(texto);
         let padrao = Guardados::default();
@@ -444,12 +455,14 @@ mod testes {
         assert_eq!(g.luz.brilho, 100);
         assert_eq!(g.luz.velocidade, 1);
         assert_eq!(g.leds_de_jogador, 0x1F);
-        assert_eq!(g.led_do_mudo, padrao.led_do_mudo);
+        assert_eq!(g.microfone_no_mudo, padrao.microfone_no_mudo);
         assert_eq!(g.gatilhos[0].tipo, TipoDeEfeito::Arma);
         assert_eq!(g.gatilhos[0].inicio, 7);
         assert_eq!(g.gatilhos[1], padrao.gatilhos[1]);
         assert_eq!(g.ajustes_do_mouse.sensibilidade, SENSIBILIDADE_MAXIMA);
         assert_eq!(g.audio, None);
+        assert_eq!(g.som_do_pc.volume, VOLUME_MAXIMO);
+        assert!(!g.som_do_pc.ligado);
     }
 
     #[test]

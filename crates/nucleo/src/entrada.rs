@@ -13,14 +13,14 @@ pub const TAMANHO_USB: usize = 64;
 pub const TAMANHO_BLUETOOTH: usize = 78;
 
 const ID_USB: u8 = 0x01;
-const ID_BLUETOOTH: u8 = 0x31;
+pub(crate) const ID_BLUETOOTH: u8 = 0x31;
 const TAMANHO_CORPO: usize = 63;
 
 /// No Bluetooth, os 4 bits baixos do segundo byte dizem o que o relatório
 /// traz. Nos relatórios de estado capturados de um DualSense real valem 1.
-const MASCARA_DO_CONTEUDO_BLUETOOTH: u8 = 0x0F;
+pub(crate) const MASCARA_DO_CONTEUDO_BLUETOOTH: u8 = 0x0F;
 /// O relatório traz áudio do microfone no lugar do estado do controle.
-const CONTEUDO_BLUETOOTH_AUDIO_DO_MICROFONE: u8 = 0x02;
+pub(crate) const CONTEUDO_BLUETOOTH_AUDIO_DO_MICROFONE: u8 = 0x02;
 
 /// Motivo de um relatório de entrada não ter sido lido.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,9 +34,10 @@ pub enum ErroEntrada {
     CrcInvalido,
     /// Relatório do Bluetooth que traz áudio do microfone, e não o estado do
     /// controle. Não é defeito: quem lê o estado descarta e espera o próximo.
+    /// O pacote de voz sai por [`crate::microfone::pacote`].
     ///
-    /// A marca veio da leitura de projetos de terceiros. Ainda não foi vista
-    /// num controle real, porque o microfone por Bluetooth não foi ligado.
+    /// Vista num controle real em 10/12/2026, com o microfone ligado por
+    /// Bluetooth (issue 31).
     AudioDoMicrofone,
 }
 

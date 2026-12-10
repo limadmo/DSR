@@ -39,6 +39,7 @@ const MODO_GATILHO_DIREITO: usize = 10;
 const PARAMETROS_GATILHO_DIREITO: usize = 11;
 const MODO_GATILHO_ESQUERDO: usize = 21;
 const PARAMETROS_GATILHO_ESQUERDO: usize = 22;
+const CONTROLE_DE_AUDIO_2: usize = 37;
 const VALIDADE_2: usize = 38;
 const CONFIGURACAO_DA_BARRA_DE_LUZ: usize = 41;
 const LEDS_DE_JOGADOR: usize = 43;
@@ -56,6 +57,7 @@ const VALIDADE_1_LED_DO_MUDO: u8 = 0x01;
 const VALIDADE_1_CONTROLE_DE_ENERGIA: u8 = 0x02;
 const VALIDADE_1_BARRA_DE_LUZ: u8 = 0x04;
 const VALIDADE_1_LEDS_DE_JOGADOR: u8 = 0x10;
+const VALIDADE_1_CONTROLE_DE_AUDIO_2: u8 = 0x80;
 const VALIDADE_2_CONFIGURACAO_DA_BARRA_DE_LUZ: u8 = 0x02;
 const VALIDADE_2_VIBRACAO_V2: u8 = 0x04;
 
@@ -67,6 +69,9 @@ const ENERGIA_MICROFONE_NO_MUDO: u8 = 0x10;
 const DESLOCAMENTO_DO_CAMINHO_DE_AUDIO: u8 = 4;
 /// Maior volume do fone: o bit de cima não é usado.
 const VOLUME_DO_FONE_MAXIMO: u8 = 0x7F;
+/// O pré-ganho do alto-falante fica nos 3 bits baixos do segundo controle de
+/// áudio.
+const PRE_GANHO_MAXIMO: u8 = 0x07;
 
 /// Os cinco LEDs de jogador ocupam os bits 0 a 4.
 const MASCARA_LEDS_DE_JOGADOR: u8 = 0x1F;
@@ -161,6 +166,7 @@ pub struct Saida {
     microfone_no_mudo: Option<bool>,
     saida_de_audio: Option<SaidaDeAudio>,
     volume_do_alto_falante: Option<u8>,
+    pre_ganho_do_alto_falante: Option<u8>,
     volume_do_fone: Option<u8>,
     gatilho_direito: Option<EfeitoGatilho>,
     gatilho_esquerdo: Option<EfeitoGatilho>,
@@ -185,6 +191,7 @@ impl Saida {
             microfone_no_mudo: None,
             saida_de_audio: None,
             volume_do_alto_falante: None,
+            pre_ganho_do_alto_falante: None,
             volume_do_fone: None,
             gatilho_direito: None,
             gatilho_esquerdo: None,
@@ -302,6 +309,26 @@ impl Saida {
         }
     }
 
+    /// Pré-ganho do alto-falante do controle, de 0 a 7. Acima de 7 vale 7.
+    ///
+    /// O campo e o bit de validade vêm da leitura de projetos de terceiros
+    /// (fatos, sem código copiado), que mandam o valor 2 junto com o volume
+    /// para o alto-falante tocar por Bluetooth. Num DualSense real, em
+    /// 10/12/2026, o alto-falante tocou por Bluetooth com esse valor; não foi
+    /// testado sem ele.
+    #[must_use]
+    pub const fn com_pre_ganho_do_alto_falante(self, pre_ganho: u8) -> Self {
+        let pre_ganho = if pre_ganho > PRE_GANHO_MAXIMO {
+            PRE_GANHO_MAXIMO
+        } else {
+            pre_ganho
+        };
+        Self {
+            pre_ganho_do_alto_falante: Some(pre_ganho),
+            ..self
+        }
+    }
+
     /// Volume do fone ligado ao controle, de 0 a 127. Acima de 127 vale 127.
     ///
     /// Ao contrário do alto-falante, o fone toca sem este pedido, e alto.
@@ -404,6 +431,11 @@ impl Saida {
         if let Some(saida) = self.saida_de_audio {
             comum[VALIDADE_0] |= VALIDADE_0_CONTROLE_DE_AUDIO;
             comum[CONTROLE_DE_AUDIO] = saida.caminho() << DESLOCAMENTO_DO_CAMINHO_DE_AUDIO;
+        }
+
+        if let Some(pre_ganho) = self.pre_ganho_do_alto_falante {
+            comum[VALIDADE_1] |= VALIDADE_1_CONTROLE_DE_AUDIO_2;
+            comum[CONTROLE_DE_AUDIO_2] = pre_ganho;
         }
 
         if let Some(aceso) = self.led_do_mudo {
@@ -674,6 +706,24 @@ mod testes {
                 .com_saida_de_audio(SaidaDeAudio::AltoFalante)
                 .com_volume_do_alto_falante(0x64),
             &[(0, 0xA0), (5, 0x64), (7, 0x30)],
+        );
+    }
+
+    #[test]
+    fn pre_ganho_do_alto_falante() {
+        // Bit 7 da segunda validade e o valor no byte 37, limitado a 7.
+        confere_relatorios(
+            &Saida::nova().com_pre_ganho_do_alto_falante(2),
+            &[(1, 0x80), (37, 2)],
+        );
+        confere_relatorios(
+            &Saida::nova().com_pre_ganho_do_alto_falante(0xFF),
+            &[(1, 0x80), (37, 7)],
+        );
+        // Zero também é um pedido: o bit de validade liga.
+        confere_relatorios(
+            &Saida::nova().com_pre_ganho_do_alto_falante(0),
+            &[(1, 0x80)],
         );
     }
 

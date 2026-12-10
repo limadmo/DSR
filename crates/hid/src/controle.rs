@@ -20,7 +20,10 @@ use std::time::{Duration, Instant};
 
 use ds_nucleo::calibracao::{self, Calibracao};
 use ds_nucleo::entrada::{self, Entrada, ErroEntrada};
+use ds_nucleo::haptica::Quadro;
+use ds_nucleo::microfone::{self, BYTES_DO_PACOTE};
 use ds_nucleo::saida::Saida;
+use ds_nucleo::som::{self, Destino};
 use ds_nucleo::versao::{self, Versao};
 use ds_nucleo::{ID_FABRICANTE, ID_PRODUTO_DUALSENSE, ID_PRODUTO_DUALSENSE_EDGE, Transporte};
 use hidapi::{BusType, DeviceInfo, HidApi, HidDevice};
@@ -41,6 +44,16 @@ const TAMANHO_DO_BUFFER_DE_ENTRADA: usize = 256;
 /// Tamanhos de buffer tentados para a calibração: o do relatório e, se o
 /// sistema recusar, o do maior relatório de configuração do controle.
 const TAMANHOS_DA_CALIBRACAO: [usize; 2] = [calibracao::TAMANHO, versao::TAMANHO];
+
+/// O que chegou numa leitura.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Leitura {
+    /// Estado do controle.
+    Estado(Entrada),
+    /// Um pacote Opus do microfone, por Bluetooth ([`ds_nucleo::microfone`]).
+    /// Só chega com o microfone ligado no fluxo de som.
+    Voz([u8; BYTES_DO_PACOTE]),
+}
 
 /// Problema na conversa com o controle.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -206,8 +219,9 @@ enum Lido {
     Estado(Entrada),
     /// Relatório reduzido: o controle precisa que a calibração seja lida.
     ModoReduzido,
-    /// Não é estado (áudio do microfone, outro identificador, CRC errado):
-    /// descarta em silêncio.
+    /// Áudio do microfone, no lugar do estado.
+    Voz,
+    /// Não serve (outro identificador, CRC errado): descarta em silêncio.
     Descartado,
 }
 
@@ -215,11 +229,8 @@ fn classificar(resultado: Result<Entrada, ErroEntrada>) -> Lido {
     match resultado {
         Ok(estado) => Lido::Estado(estado),
         Err(ErroEntrada::ModoReduzido) => Lido::ModoReduzido,
-        Err(
-            ErroEntrada::AudioDoMicrofone
-            | ErroEntrada::RelatorioDesconhecido
-            | ErroEntrada::CrcInvalido,
-        ) => Lido::Descartado,
+        Err(ErroEntrada::AudioDoMicrofone) => Lido::Voz,
+        Err(ErroEntrada::RelatorioDesconhecido | ErroEntrada::CrcInvalido) => Lido::Descartado,
     }
 }
 
@@ -345,15 +356,15 @@ impl Controle {
 
     /// Espera até `espera_ms` por um relatório de entrada.
     ///
-    /// `Ok(Some)` com o estado; `Ok(None)` se não chegou nada ou se o
-    /// relatório não era de estado (modo reduzido, áudio do microfone, outro
+    /// `Ok(Some)` com o estado ou com um pacote de voz; `Ok(None)` se não
+    /// chegou nada ou se o relatório não servia (modo reduzido, outro
     /// identificador, CRC errado). No modo reduzido, tenta de novo ler a
     /// calibração, no máximo uma vez por segundo, para tirar o controle dele.
     ///
     /// # Errors
     ///
     /// [`Erro::Desconectado`] quando a leitura falha.
-    pub fn ler(&mut self, espera_ms: i32) -> Result<Option<Entrada>, Erro> {
+    pub fn ler(&mut self, espera_ms: i32) -> Result<Option<Leitura>, Erro> {
         let mut buffer = [0u8; TAMANHO_DO_BUFFER_DE_ENTRADA];
         let n = {
             let dispositivo = travar(&self.dispositivo)?;
@@ -365,7 +376,8 @@ impl Controle {
             return Ok(None);
         };
         match classificar(entrada::interpretar(dados)) {
-            Lido::Estado(estado) => Ok(Some(estado)),
+            Lido::Estado(estado) => Ok(Some(Leitura::Estado(estado))),
+            Lido::Voz => Ok(microfone::pacote(dados).map(|pacote| Leitura::Voz(*pacote))),
             Lido::Descartado => Ok(None),
             Lido::ModoReduzido => {
                 self.sair_do_modo_reduzido();
@@ -417,6 +429,47 @@ impl Controle {
         resultado
             .map(|_| ())
             .map_err(|e| Erro::Desconectado(format!("a escrita falhou: {e}")))
+    }
+
+    /// Manda um quadro de som comprimido (relatório 0x36 de
+    /// [`ds_nucleo::som`]), com a háptica em silêncio. Só vale pelo Bluetooth.
+    /// Com `microfone`, o relatório mantém o microfone ligado
+    /// ([`ds_nucleo::microfone`]).
+    ///
+    /// A sequência é a dos outros relatórios de saída, que este tipo já
+    /// cuida. O `contador` é de quem chama e avança de um em um a cada quadro.
+    ///
+    /// # Errors
+    ///
+    /// [`Erro::Protocolo`] pelo cabo, onde o som é áudio comum do sistema;
+    /// [`Erro::Desconectado`] quando a escrita falha.
+    pub fn enviar_som(
+        &mut self,
+        contador: u8,
+        destino: Destino,
+        quadro: &[u8; som::BYTES_DO_QUADRO],
+        microfone: bool,
+    ) -> Result<(), Erro> {
+        if self.transporte != Transporte::Bluetooth {
+            return Err(Erro::Protocolo(
+                "o som comprimido só vale pelo Bluetooth".to_owned(),
+            ));
+        }
+        let dispositivo = travar(&self.dispositivo)?;
+        let sequencia = self.sequencia_de_saida;
+        self.sequencia_de_saida = proxima_sequencia(sequencia);
+        let relatorio = som::relatorio(
+            sequencia,
+            contador,
+            &Quadro::silencio(),
+            destino,
+            quadro,
+            microfone,
+        );
+        dispositivo
+            .write(&relatorio)
+            .map(|_| ())
+            .map_err(|e| Erro::Desconectado(format!("a escrita do som falhou: {e}")))
     }
 
     /// Lê o relatório de versão (0x20).
@@ -627,16 +680,13 @@ mod testes {
     }
 
     #[test]
-    fn erros_de_entrada_viram_descarte_ou_modo_reduzido() {
+    fn erros_de_entrada_viram_descarte_modo_reduzido_ou_voz() {
         assert_eq!(
             classificar(Err(ErroEntrada::ModoReduzido)),
             Lido::ModoReduzido
         );
-        for erro in [
-            ErroEntrada::AudioDoMicrofone,
-            ErroEntrada::RelatorioDesconhecido,
-            ErroEntrada::CrcInvalido,
-        ] {
+        assert_eq!(classificar(Err(ErroEntrada::AudioDoMicrofone)), Lido::Voz);
+        for erro in [ErroEntrada::RelatorioDesconhecido, ErroEntrada::CrcInvalido] {
             assert_eq!(classificar(Err(erro)), Lido::Descartado);
         }
     }
