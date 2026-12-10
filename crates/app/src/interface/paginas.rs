@@ -1,0 +1,1024 @@
+//! O conteúdo de cada página.
+
+use std::time::Duration;
+
+use eframe::egui::{self, Color32, CursorIcon, Response, RichText, Sense, Stroke, Ui, vec2};
+
+use ds_nucleo::Transporte;
+use ds_nucleo::saida::{Cor, SaidaDeAudio};
+use ds_nucleo::toque::{SENSIBILIDADE_MAXIMA, SENSIBILIDADE_MINIMA};
+
+use super::gatilhos::TipoDeEfeito;
+use super::{
+    Aplicativo, Pagina, QUADRO_DA_ANIMACAO, nome_do_estado_da_bateria, nome_do_transporte,
+};
+use crate::desenho::{self, Cena, cartao, etiqueta, nota};
+use crate::icones::Icone;
+use crate::inicio;
+use crate::luz::EfeitoDeLuz;
+use crate::preferencias;
+use crate::sensores::Leitura;
+use crate::servico::{Comando, Conexao, Desejado, Estado};
+use crate::tema::{self, Tema};
+
+/// Quanto dura a vibração de teste.
+const DURACAO_DO_TESTE: Duration = Duration::from_millis(600);
+/// Força do lado esquerdo no teste de vibração. Na vibração compatível, o
+/// esquerdo imita o motor pesado e treme muito mais que o direito com o mesmo
+/// valor; com este, os dois lados parecem iguais no teste (issue 25). Nos
+/// jogos, nada muda: o esquerdo segue o forte, como no Xbox.
+const ESQUERDO_NO_TESTE: u8 = 80;
+/// Força do lado direito no teste de vibração: o máximo.
+const DIREITO_NO_TESTE: u8 = 255;
+/// Menor largura de uma coluna de cartões; abaixo dela, os cartões empilham.
+const MENOR_COLUNA: f32 = 300.0;
+/// Quantos segundos o gráfico dos sensores mostra.
+const JANELA_DO_GRAFICO: f64 = 6.0;
+
+/// Cores prontas da barra de luz.
+const CORES_PRONTAS: [(&str, [u8; 3]); 8] = [
+    ("Azul", [0, 90, 255]),
+    ("Ciano", [0, 210, 230]),
+    ("Verde", [0, 220, 80]),
+    ("Amarelo", [255, 200, 0]),
+    ("Laranja", [255, 110, 0]),
+    ("Vermelho", [255, 20, 40]),
+    ("Rosa", [255, 60, 200]),
+    ("Roxo", [140, 50, 255]),
+];
+
+/// Mostra o aviso de "sem controle" e diz se há controle conectado.
+fn conectado(ui: &mut Ui, estado: &Estado) -> bool {
+    match &estado.conexao {
+        Conexao::Conectado(_) => true,
+        Conexao::Procurando => {
+            cartao(ui, "", |ui| {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(RichText::new("Procurando o DualSense…").strong().size(17.0));
+                });
+                nota(
+                    ui,
+                    "Ligue o controle pelo cabo USB, ou pelo Bluetooth: no primeiro pareamento, \
+                     segure PS e Create até a luz piscar e escolha \"DualSense Wireless \
+                     Controller\" nas configurações de Bluetooth do sistema.",
+                );
+                if let Some(erro) = &estado.ultimo_erro {
+                    ui.colored_label(tema::AMBAR, format!("Último problema: {erro}"));
+                }
+            });
+            ui.add_space(12.0);
+            false
+        }
+        Conexao::SemHid(erro) => {
+            cartao(ui, "O sistema não deixou falar com controles", |ui| {
+                ui.colored_label(tema::AMBAR, erro);
+            });
+            ui.add_space(12.0);
+            false
+        }
+    }
+}
+
+/// Bolinha de cor clicável, com brilho quando escolhida.
+fn amostra_de_cor(ui: &mut Ui, cor: Color32, escolhida: bool) -> Response {
+    let (rect, resposta) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::click());
+    let p = tema::paleta(ui);
+    let t = ui
+        .ctx()
+        .animate_bool_with_time(resposta.id, escolhida || resposta.hovered(), 0.15);
+    let pintor = ui.painter();
+    tema::brilho(pintor, rect.center(), 30.0, cor, 0.25 + 0.45 * t);
+    pintor.circle_filled(rect.center(), 13.0 + 2.0 * t, cor);
+    if escolhida {
+        pintor.circle_stroke(rect.center(), 17.0, Stroke::new(2.0, p.texto));
+    }
+    resposta.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+impl Aplicativo {
+    pub(super) fn pagina_controle(&mut self, ui: &mut Ui, estado: &Estado) {
+        // O aparelho fica na linha do título, à direita. A bateria fica no
+        // resumo, embaixo.
+        let aparelho = match &estado.conexao {
+            Conexao::Conectado(aparelho) => Some(aparelho),
+            _ => None,
+        };
+        desenho::cabecalho_com_lado(
+            ui,
+            "Controle",
+            "Aperte as teclas: o controle gira até elas. Arraste para girar à mão.",
+            |ui| {
+                let Some(aparelho) = aparelho else {
+                    return;
+                };
+                // Da direita para a esquerda: etiquetas e nome.
+                ui.spacing_mut().item_spacing.x = 8.0;
+                if let Some(firmware) = aparelho.firmware {
+                    etiqueta(ui, &format!("Firmware 0x{firmware:08X}"), None);
+                }
+                if aparelho.imaginario {
+                    etiqueta(ui, "Demonstração", Some(tema::AMBAR));
+                } else {
+                    etiqueta(
+                        ui,
+                        nome_do_transporte(aparelho.transporte),
+                        Some(tema::destaque(ui)),
+                    );
+                }
+                ui.label(RichText::new(aparelho.nome).size(18.0).strong());
+            },
+        );
+        let ligado = conectado(ui, estado);
+        let agora = ui.input(|i| i.time);
+        let p = tema::paleta(ui);
+        if let Some(aviso) = &self.aviso_da_bandeja {
+            ui.colored_label(
+                tema::AMBAR,
+                format!("Sem ícone na bandeja ({aviso}). Fechar a janela encerra o aplicativo."),
+            );
+        }
+
+        // O controle em 3D, solto no fundo.
+        let tremor = if agora < self.vibrando_ate {
+            ui.ctx().request_repaint_after(QUADRO_DA_ANIMACAO);
+            1.0
+        } else {
+            0.0
+        };
+        let cor_da_luz = self.cor_da_luz(ui, estado);
+        self.vista3d.mostrar(
+            ui,
+            &Cena {
+                entrada: estado.entrada.as_ref(),
+                rastros: &self.rastros,
+                cor_da_luz,
+                leds_de_jogador: self.desejado.leds_de_jogador,
+                led_do_mudo: self.desejado.led_do_mudo,
+                botao_xbox: false,
+                inclinacao: [0.0; 2],
+                tremor,
+                lado_do_tremor: self.lado_da_vibracao,
+                largura_maxima: 640.0,
+                seguir_teclas: true,
+            },
+        );
+
+        // Vibração de teste, à direita. A tecla apertada aparece no próprio 3D.
+        // A linha de fora limita a altura; sem ela, a de dentro ocuparia o
+        // resto da página.
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                for (rotulo, esquerdo, direito, lado) in [
+                    ("Os dois", ESQUERDO_NO_TESTE, DIREITO_NO_TESTE, 0.0),
+                    ("Direito", 0, DIREITO_NO_TESTE, 1.0),
+                    ("Esquerdo", ESQUERDO_NO_TESTE, 0, -1.0),
+                ] {
+                    if ui
+                        .add_enabled(ligado, egui::Button::new(rotulo))
+                        .on_hover_text(
+                            "No teste, os dois lados vibram com a mesma força sentida. Nos \
+                             jogos, o esquerdo continua mais forte, como o motor pesado do \
+                             Xbox.",
+                        )
+                        .clicked()
+                    {
+                        self.lado_da_vibracao = lado;
+                        self.servico.enviar(Comando::Vibrar {
+                            esquerdo,
+                            direito,
+                            duracao: DURACAO_DO_TESTE,
+                        });
+                        self.vibrando_ate = agora + DURACAO_DO_TESTE.as_secs_f64();
+                    }
+                }
+                ui.label(RichText::new("Vibrar").small().color(p.texto_fraco));
+            });
+        });
+
+        ui.add_space(16.0);
+        self.resumo(ui, estado, cor_da_luz);
+    }
+
+    /// Faixa de cartões com o que está valendo agora. Um clique leva à aba.
+    fn resumo(&mut self, ui: &mut Ui, estado: &Estado, cor_da_luz: Color32) {
+        let p = tema::paleta(ui);
+        let luz = self.desejado.luz;
+        let gatilhos = self.gatilhos;
+        let mouse = self.mouse_ligado;
+        let bateria = estado
+            .entrada
+            .as_ref()
+            .map(|entrada| (entrada.bateria.percentual.min(100), entrada.bateria.estado));
+        let valor = |texto: &str| RichText::new(texto).size(16.0).strong().color(p.texto);
+        let detalhe = |texto: &str| RichText::new(texto).small().color(p.texto_fraco);
+        let mut ir_para = None;
+        desenho::faixa_de_resumo(ui, 4, |ui, indice, largura| match indice {
+            0 => {
+                let resposta =
+                    desenho::cartao_de_resumo(ui, largura, Icone::Luz, "Luz", true, |ui| {
+                        ui.horizontal(|ui| {
+                            desenho::bolinha(ui, cor_da_luz);
+                            ui.label(valor(luz.efeito.nome()));
+                        });
+                        ui.label(detalhe(&format!("brilho {}%", luz.brilho)));
+                    });
+                if resposta.clicked() {
+                    ir_para = Some(Pagina::Luz);
+                }
+            }
+            1 => {
+                let resposta = desenho::cartao_de_resumo(
+                    ui,
+                    largura,
+                    Icone::Gatilhos,
+                    "Gatilhos",
+                    true,
+                    |ui| {
+                        for (nome, escolha) in [("L2", gatilhos[0]), ("R2", gatilhos[1])] {
+                            ui.horizontal(|ui| {
+                                ui.label(detalhe(nome));
+                                ui.label(valor(escolha.tipo.nome()).size(14.5));
+                            });
+                        }
+                    },
+                );
+                if resposta.clicked() {
+                    ir_para = Some(Pagina::Gatilhos);
+                }
+            }
+            2 => {
+                let resposta = desenho::cartao_de_resumo(
+                    ui,
+                    largura,
+                    Icone::Touchpad,
+                    "Touchpad",
+                    true,
+                    |ui| {
+                        ui.horizontal(|ui| {
+                            desenho::bolinha(ui, if mouse { tema::VERDE } else { p.borda });
+                            ui.label(valor(if mouse {
+                                "Mouse ligado"
+                            } else {
+                                "Mouse desligado"
+                            }));
+                        });
+                        ui.label(detalhe(if mouse {
+                            "um dedo move o ponteiro"
+                        } else {
+                            "ligue na aba Touchpad"
+                        }));
+                    },
+                );
+                if resposta.clicked() {
+                    ir_para = Some(Pagina::Touchpad);
+                }
+            }
+            _ => {
+                // A bateria não tem aba: o cartão só mostra.
+                desenho::cartao_de_resumo(ui, largura, Icone::Controle, "Bateria", false, |ui| {
+                    if let Some((percentual, situacao)) = bateria {
+                        ui.horizontal(|ui| {
+                            desenho::bateria(ui, percentual);
+                            ui.label(
+                                RichText::new(format!("{percentual}%"))
+                                    .size(16.0)
+                                    .strong()
+                                    .color(desenho::cor_da_carga(percentual)),
+                            );
+                        });
+                        ui.label(detalhe(nome_do_estado_da_bateria(situacao)));
+                    } else {
+                        ui.label(valor("—"));
+                        ui.label(detalhe("sem controle"));
+                    }
+                });
+            }
+        });
+        if let Some(pagina) = ir_para {
+            self.pagina = pagina;
+        }
+    }
+
+    pub(super) fn pagina_luz(&mut self, ui: &mut Ui, estado: &Estado) {
+        let padrao = Desejado::PADRAO;
+        let no_padrao = self.desejado.luz == padrao.luz
+            && self.desejado.leds_de_jogador == padrao.leds_de_jogador
+            && self.desejado.led_do_mudo == padrao.led_do_mudo;
+        let mut mudou = false;
+        desenho::cabecalho_com_lado(
+            ui,
+            "Luz",
+            "Cor e efeito da barra de luz, LEDs de jogador e LED do mudo.",
+            |ui| {
+                if ui
+                    .add_enabled(!no_padrao, egui::Button::new("Restaurar o padrão"))
+                    .on_hover_text(
+                        "Volta ao azul fixo com brilho de 100%, ao LED de jogador do meio e ao \
+                         mudo apagado.",
+                    )
+                    .clicked()
+                {
+                    self.desejado.luz = padrao.luz;
+                    self.desejado.leds_de_jogador = padrao.leds_de_jogador;
+                    self.desejado.led_do_mudo = padrao.led_do_mudo;
+                    mudou = true;
+                }
+            },
+        );
+        let cor_da_luz = self.cor_da_luz(ui, estado);
+
+        self.vista3d.mostrar(
+            ui,
+            &Cena {
+                entrada: estado.entrada.as_ref(),
+                rastros: &self.rastros,
+                cor_da_luz,
+                leds_de_jogador: self.desejado.leds_de_jogador,
+                led_do_mudo: self.desejado.led_do_mudo,
+                botao_xbox: false,
+                inclinacao: [0.0; 2],
+                tremor: 0.0,
+                lado_do_tremor: 0.0,
+                largura_maxima: 400.0,
+                seguir_teclas: false,
+            },
+        );
+        ui.add_space(12.0);
+
+        let luz = &mut self.desejado.luz;
+        cartao(ui, "Cor", |ui| {
+            let mut rgb = [luz.cor.vermelho, luz.cor.verde, luz.cor.azul];
+            ui.horizontal_wrapped(|ui| {
+                for (nome, pronta) in CORES_PRONTAS {
+                    let cor = Color32::from_rgb(pronta[0], pronta[1], pronta[2]);
+                    if amostra_de_cor(ui, cor, rgb == pronta)
+                        .on_hover_text(nome)
+                        .clicked()
+                    {
+                        rgb = pronta;
+                        mudou = true;
+                    }
+                }
+                // O rótulo e o botão descem juntos quando não cabem na linha:
+                // um grupo dentro da linha que quebra nunca quebra sozinho.
+                let fonte = egui::TextStyle::Body.resolve(ui.style());
+                let rotulo = ui
+                    .painter()
+                    .layout_no_wrap("Outra:".to_owned(), fonte, Color32::WHITE)
+                    .size()
+                    .x;
+                let grupo = 8.0 + rotulo + 2.0 * ui.spacing().item_spacing.x + 48.0;
+                if ui.available_size_before_wrap().x < grupo {
+                    ui.end_row();
+                } else {
+                    ui.add_space(8.0);
+                }
+                ui.horizontal(|ui| {
+                    ui.label("Outra:");
+                    mudou |= ui.color_edit_button_srgb(&mut rgb).changed();
+                });
+            });
+            luz.cor = Cor {
+                vermelho: rgb[0],
+                verde: rgb[1],
+                azul: rgb[2],
+            };
+        });
+        ui.add_space(12.0);
+
+        cartao(ui, "Efeito", |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for efeito in EfeitoDeLuz::TODOS {
+                    mudou |= ui
+                        .selectable_value(&mut luz.efeito, efeito, efeito.nome())
+                        .changed();
+                }
+            });
+            mudou |= desenho::deslizante(
+                ui,
+                egui::Slider::new(&mut luz.brilho, 0..=100).suffix("%"),
+                "brilho",
+            )
+            .changed();
+            mudou |= ui
+                .add_enabled_ui(luz.efeito.animado(), |ui| {
+                    desenho::deslizante(
+                        ui,
+                        egui::Slider::new(&mut luz.velocidade, 1..=10),
+                        "velocidade",
+                    )
+                })
+                .inner
+                .changed();
+            match luz.efeito {
+                EfeitoDeLuz::Fixa => nota(ui, "A cor escolhida, parada."),
+                EfeitoDeLuz::Respirar => nota(ui, "A cor escolhida acende e apaga devagar."),
+                EfeitoDeLuz::ArcoIris => nota(ui, "Passa por todas as cores."),
+                EfeitoDeLuz::Bateria => {
+                    nota(
+                        ui,
+                        "Verde com a bateria cheia, amarela no meio, vermelha no fim.",
+                    );
+                }
+            }
+        });
+        ui.add_space(12.0);
+
+        cartao(ui, "LEDs de jogador", |ui| {
+            ui.horizontal(|ui| {
+                for bit in 0..5u8 {
+                    let mascara = 1u8 << bit;
+                    let mut aceso = self.desejado.leds_de_jogador & mascara != 0;
+                    if desenho::chave(ui, &mut aceso).changed() {
+                        self.desejado.leds_de_jogador ^= mascara;
+                        mudou = true;
+                    }
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                for (rotulo, leds) in [
+                    ("Jogador 1", 0b0_0100),
+                    ("Jogador 2", 0b0_1010),
+                    ("Jogador 3", 0b1_0101),
+                    ("Jogador 4", 0b1_1011),
+                    ("Apagados", 0),
+                ] {
+                    if ui
+                        .selectable_label(self.desejado.leds_de_jogador == leds, rotulo)
+                        .clicked()
+                    {
+                        self.desejado.leds_de_jogador = leds;
+                        mudou = true;
+                    }
+                }
+            });
+            ui.add_space(6.0);
+            mudou |= desenho::linha_com_chave(
+                ui,
+                "LED do mudo",
+                "A luz laranja do botão de mudo.",
+                &mut self.desejado.led_do_mudo,
+            );
+        });
+
+        if mudou {
+            self.aplicar();
+        }
+    }
+
+    pub(super) fn pagina_gatilhos(&mut self, ui: &mut Ui, estado: &Estado) {
+        desenho::cabecalho(
+            ui,
+            "Gatilhos",
+            "Efeitos dos gatilhos adaptáveis. Aperte L2 e R2 para sentir.",
+        );
+        let mut mudou = false;
+        let cursos = estado
+            .entrada
+            .as_ref()
+            .map(|e| [e.gatilho_esquerdo, e.gatilho_direito]);
+        desenho::colunas_ou_empilhadas(ui, 2, MENOR_COLUNA, |coluna, indice| {
+            let nome = if indice == 0 { "L2" } else { "R2" };
+            let Some(escolha) = self.gatilhos.get_mut(indice) else {
+                return;
+            };
+            cartao(coluna, nome, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for tipo in TipoDeEfeito::TODOS {
+                        mudou |= ui
+                            .selectable_value(&mut escolha.tipo, tipo, tipo.nome())
+                            .changed();
+                    }
+                });
+                ui.add_space(4.0);
+                let mut deslizante = |ui: &mut Ui,
+                                      valor: &mut u8,
+                                      faixa: std::ops::RangeInclusive<u8>,
+                                      texto: &str| {
+                    mudou |=
+                        desenho::deslizante(ui, egui::Slider::new(valor, faixa), texto).changed();
+                };
+                match escolha.tipo {
+                    TipoDeEfeito::Livre => nota(ui, "Sem resistência."),
+                    TipoDeEfeito::Resistencia => {
+                        deslizante(ui, &mut escolha.posicao, 0..=9, "começa na zona");
+                        deslizante(ui, &mut escolha.forca, 1..=8, "força");
+                    }
+                    TipoDeEfeito::Arma => {
+                        deslizante(ui, &mut escolha.inicio, 2..=7, "começa na zona");
+                        let minimo = escolha.inicio.saturating_add(1);
+                        deslizante(ui, &mut escolha.fim, minimo..=8, "cede na zona");
+                        deslizante(ui, &mut escolha.forca, 1..=8, "força");
+                    }
+                    TipoDeEfeito::Vibracao => {
+                        deslizante(ui, &mut escolha.posicao, 0..=9, "começa na zona");
+                        deslizante(ui, &mut escolha.amplitude, 1..=8, "amplitude");
+                        deslizante(ui, &mut escolha.frequencia, 1..=255, "hertz");
+                    }
+                }
+                escolha.corrigir();
+                if let Some(curso) = cursos.and_then(|c| c.get(indice).copied()) {
+                    ui.add_space(4.0);
+                    let fracao = ui.ctx().animate_value_with_time(
+                        egui::Id::unique(("curso-do-gatilho", indice)),
+                        f32::from(curso) / 255.0,
+                        0.06,
+                    );
+                    ui.add(
+                        egui::ProgressBar::new(fracao)
+                            .desired_height(10.0)
+                            .corner_radius(5)
+                            .fill(tema::destaque(ui)),
+                    );
+                    nota(
+                        ui,
+                        &format!("Curso agora: {}%", u32::from(curso) * 100 / 255),
+                    );
+                }
+            });
+        });
+        ui.add_space(12.0);
+        if ui.button("Soltar os dois gatilhos").clicked() {
+            for escolha in &mut self.gatilhos {
+                escolha.tipo = TipoDeEfeito::Livre;
+            }
+            mudou = true;
+        }
+        if mudou {
+            let [esquerdo, direito] = self.gatilhos;
+            self.desejado.gatilho_esquerdo = esquerdo.efeito();
+            self.desejado.gatilho_direito = direito.efeito();
+            self.aplicar();
+        }
+    }
+
+    pub(super) fn pagina_touchpad(&mut self, ui: &mut Ui, estado: &Estado) {
+        desenho::cabecalho(
+            ui,
+            "Touchpad",
+            "Use o touchpad do controle como mouse do computador.",
+        );
+        let mut mudou = false;
+        let imaginario = matches!(&estado.conexao, Conexao::Conectado(a) if a.imaginario);
+
+        cartao(ui, "", |ui| {
+            mudou |= desenho::linha_com_chave(
+                ui,
+                "Touchpad como mouse",
+                "Vale para o sistema todo enquanto o aplicativo estiver aberto.",
+                &mut self.mouse_ligado,
+            );
+            if imaginario {
+                nota(
+                    ui,
+                    "No modo demonstração o ponteiro de verdade não se mexe.",
+                );
+            }
+            if let Some(aviso) = &estado.aviso_do_mouse {
+                ui.colored_label(tema::AMBAR, aviso);
+            }
+        });
+        ui.add_space(12.0);
+
+        cartao(ui, "Ao vivo", |ui| {
+            let clicado = estado.entrada.as_ref().is_some_and(|e| e.botoes.touchpad());
+            desenho::touchpad(ui, &self.rastros, clicado, 560.0);
+            if estado.entrada.is_none() {
+                nota(ui, "Sem controle conectado.");
+            }
+        });
+        ui.add_space(12.0);
+
+        desenho::colunas_ou_empilhadas(ui, 2, MENOR_COLUNA, |coluna, indice| {
+            if indice == 0 {
+                cartao(coluna, "Ajustes", |ui| {
+                    let ajustes = &mut self.ajustes_do_mouse;
+                    mudou |= desenho::deslizante(
+                        ui,
+                        egui::Slider::new(
+                            &mut ajustes.sensibilidade,
+                            SENSIBILIDADE_MINIMA..=SENSIBILIDADE_MAXIMA,
+                        )
+                        .suffix("%"),
+                        "sensibilidade",
+                    )
+                    .changed();
+                    mudou |= ui
+                        .checkbox(&mut ajustes.aceleracao, "Acelerar em movimento rápido")
+                        .changed();
+                    mudou |= ui
+                        .checkbox(&mut ajustes.rolagem_com_dois_dedos, "Rolar com dois dedos")
+                        .changed();
+                    mudou |= ui
+                        .checkbox(&mut ajustes.inverter_rolagem, "Rolagem invertida (natural)")
+                        .changed();
+                    mudou |= ui
+                        .checkbox(&mut ajustes.toque_para_clicar, "Tocar para clicar")
+                        .changed();
+                });
+            } else {
+                cartao(coluna, "Como usar", |ui| {
+                    for linha in [
+                        "Um dedo move o ponteiro.",
+                        "Apertar o touchpad clica: metade esquerda é o botão esquerdo, metade direita é o direito.",
+                        "Dois dedos rolam a página.",
+                        "Um toque curto clica; com dois dedos, é o botão direito.",
+                    ] {
+                        ui.label(format!("•  {linha}"));
+                    }
+                });
+            }
+        });
+        ui.add_space(12.0);
+        nota(
+            ui,
+            "No Windows, o ponteiro não age sobre janelas abertas como administrador. No macOS, \
+             o sistema pede a permissão de Acessibilidade. No Linux, funciona no X11; no \
+             Wayland depende do ambiente.",
+        );
+
+        if mudou {
+            self.aplicar_mouse();
+        }
+    }
+
+    pub(super) fn pagina_sensores(&mut self, ui: &mut Ui, estado: &Estado) {
+        let movimento = estado.movimento.filter(|_| estado.entrada.is_some());
+        let zerando = movimento.is_some_and(|m| m.zerando);
+        desenho::cabecalho_com_lado(
+            ui,
+            "Sensores",
+            "Giroscópio e acelerômetro ao vivo. Gire e incline o controle.",
+            |ui| {
+                let rotulo = if zerando { "Zerando…" } else { "Zerar" };
+                if ui
+                    .add_enabled(movimento.is_some() && !zerando, egui::Button::new(rotulo))
+                    .on_hover_text(
+                        "Com o controle parado na mesa: tira o desvio do giroscópio e marca a \
+                         posição de repouso do 3D.",
+                    )
+                    .clicked()
+                {
+                    self.servico.enviar(Comando::ZerarSensores);
+                }
+            },
+        );
+        if !conectado(ui, estado) {
+            self.historico_dos_sensores.limpar();
+            return;
+        }
+        let Some(movimento) = movimento else {
+            self.historico_dos_sensores.limpar();
+            return;
+        };
+        let agora = ui.input(|i| i.time);
+        self.historico_dos_sensores
+            .guardar(agora, movimento.leitura, JANELA_DO_GRAFICO);
+        let p = tema::paleta(ui);
+
+        // O controle em 3D inclina junto com o de verdade.
+        let cor_da_luz = self.cor_da_luz(ui, estado);
+        self.vista3d.mostrar(
+            ui,
+            &Cena {
+                entrada: estado.entrada.as_ref(),
+                rastros: &self.rastros,
+                cor_da_luz,
+                leds_de_jogador: self.desejado.leds_de_jogador,
+                led_do_mudo: self.desejado.led_do_mudo,
+                botao_xbox: false,
+                inclinacao: movimento.inclinacao,
+                tremor: 0.0,
+                lado_do_tremor: 0.0,
+                largura_maxima: 440.0,
+                seguir_teclas: false,
+            },
+        );
+        let [frente, lados] = movimento.inclinacao.map(f32::to_degrees);
+        ui.horizontal_wrapped(|ui| {
+            for (nome, angulo) in [("Frente", frente), ("Lados", lados)] {
+                // Sem "-0°": perto de zero, é zero.
+                let angulo = if angulo.abs() < 0.5 { 0.0 } else { angulo };
+                ui.label(RichText::new(nome).color(p.texto_fraco));
+                ui.label(
+                    RichText::new(format!("{angulo:>+4.0}°"))
+                        .monospace()
+                        .size(18.0)
+                        .color(p.texto),
+                );
+                ui.add_space(18.0);
+            }
+        });
+        if zerando {
+            nota(ui, "Deixe o controle parado por um segundo…");
+        }
+        let calibrado =
+            matches!(&estado.conexao, Conexao::Conectado(a) if a.calibrado || a.imaginario);
+        if !calibrado {
+            nota(
+                ui,
+                "O controle não mandou a calibração dos sensores: os números são aproximados.",
+            );
+        }
+        ui.add_space(12.0);
+
+        let leitura = movimento.leitura;
+        let pontos = |eixos: fn(&Leitura) -> [f32; 3]| -> Vec<(f64, [f32; 3])> {
+            self.historico_dos_sensores
+                .amostras()
+                .map(|(quando, l)| (*quando, eixos(l)))
+                .collect()
+        };
+        let giros = pontos(|l| l.giro);
+        let aceleracoes = pontos(|l| l.aceleracao);
+        cartao(ui, "Giroscópio", |ui| {
+            nota(
+                ui,
+                "Velocidade de giro, em graus por segundo: X levanta a frente (arfagem), Y \
+                 vira para os lados (guinada) e Z inclina para os lados (rolagem). Parado, \
+                 fica perto de zero.",
+            );
+            desenho::valores_dos_eixos(ui, ["X", "Y", "Z"], leitura.giro, 4, 1, "°/s");
+            desenho::grafico(ui, &giros, agora, JANELA_DO_GRAFICO, 45.0, "°/s");
+        });
+        ui.add_space(12.0);
+        cartao(ui, "Acelerômetro", |ui| {
+            nota(
+                ui,
+                &format!(
+                    "Aceleração, em g. Parado, mede só a gravidade: 1 g para cima. Agora: {:.2} g \
+                     no total.",
+                    leitura.forca()
+                ),
+            );
+            desenho::valores_dos_eixos(ui, ["X", "Y", "Z"], leitura.aceleracao, 1, 2, "g");
+            desenho::grafico(ui, &aceleracoes, agora, JANELA_DO_GRAFICO, 1.0, "g");
+        });
+    }
+
+    pub(super) fn pagina_audio(&mut self, ui: &mut Ui, estado: &Estado) {
+        desenho::cabecalho(ui, "Áudio", "Microfone, fone e alto-falante do controle.");
+        if !conectado(ui, estado) {
+            return;
+        }
+        if let Some(entrada) = &estado.entrada {
+            cartao(ui, "", |ui| {
+                ui.horizontal(|ui| {
+                    let cor = |v: bool| if v { Some(tema::VERDE) } else { None };
+                    etiqueta(
+                        ui,
+                        if entrada.fone_conectado {
+                            "Fone conectado"
+                        } else {
+                            "Sem fone"
+                        },
+                        cor(entrada.fone_conectado),
+                    );
+                    etiqueta(
+                        ui,
+                        if entrada.microfone_conectado {
+                            "Microfone externo conectado"
+                        } else {
+                            "Sem microfone externo"
+                        },
+                        cor(entrada.microfone_conectado),
+                    );
+                });
+            });
+            ui.add_space(12.0);
+        }
+        let Conexao::Conectado(aparelho) = &estado.conexao else {
+            return;
+        };
+        if aparelho.transporte == Transporte::Bluetooth {
+            cartao(ui, "Pelo Bluetooth, ainda não", |ui| {
+                ui.label(
+                    "Pelo Bluetooth o som vai comprimido dentro dos relatórios do controle, e \
+                     isso ainda está em estudo. Pelo cabo USB, o controle aparece no sistema \
+                     como placa de som e estes ajustes funcionam.",
+                );
+            });
+            return;
+        }
+
+        let mut mudou = false;
+        cartao(ui, "", |ui| {
+            mudou |= desenho::linha_com_chave(
+                ui,
+                "Microfone no mudo",
+                "O microfone embutido do controle.",
+                &mut self.audio.microfone_no_mudo,
+            );
+        });
+        ui.add_space(12.0);
+        cartao(ui, "Saída de som", |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for (saida, nome) in [
+                    (SaidaDeAudio::Fone, "Fone"),
+                    (SaidaDeAudio::AltoFalante, "Alto-falante"),
+                    (SaidaDeAudio::FoneEAltoFalante, "Os dois"),
+                    (SaidaDeAudio::FoneMono, "Fone mono"),
+                ] {
+                    mudou |= ui
+                        .selectable_value(&mut self.audio.saida, saida, nome)
+                        .changed();
+                }
+            });
+            mudou |= desenho::deslizante(
+                ui,
+                egui::Slider::new(&mut self.audio.volume_do_alto_falante, 0..=255),
+                "volume do alto-falante",
+            )
+            .changed();
+            mudou |= desenho::deslizante(
+                ui,
+                egui::Slider::new(&mut self.audio.volume_do_fone, 0..=127),
+                "volume do fone",
+            )
+            .changed();
+            nota(
+                ui,
+                "O alto-falante toca só o canal direito do som que o sistema manda ao controle.",
+            );
+        });
+        if mudou {
+            self.desejado.audio = Some(self.audio);
+            self.aplicar();
+        }
+    }
+
+    pub(super) fn pagina_temas(&mut self, ui: &mut Ui) {
+        desenho::cabecalho(
+            ui,
+            "Temas",
+            "Escolha o visual. \"Seguir o sistema\" troca sozinho entre claro e escuro.",
+        );
+        for linha in Tema::TODOS.chunks(3) {
+            ui.columns(3, |colunas| {
+                for (coluna, tema_da_linha) in colunas.iter_mut().zip(linha) {
+                    if desenho::cartao_de_tema(coluna, *tema_da_linha, self.tema == *tema_da_linha)
+                        .clicked()
+                    {
+                        self.tema = *tema_da_linha;
+                        tema::aplicar(coluna.ctx(), self.tema);
+                    }
+                }
+            });
+            ui.add_space(6.0);
+        }
+    }
+
+    pub(super) fn pagina_configuracoes(&mut self, ui: &mut Ui) {
+        desenho::cabecalho(
+            ui,
+            "Configurações",
+            "Como o aplicativo convive com o sistema.",
+        );
+        cartao(ui, "", |ui| {
+            if desenho::linha_com_chave(
+                ui,
+                "Começar com o sistema",
+                "Ao entrar no sistema, o aplicativo abre sozinho, escondido na bandeja.",
+                &mut self.com_o_sistema,
+            ) {
+                self.trocar_o_inicio();
+            }
+            if let Some(aviso) = &self.aviso_do_inicio {
+                ui.colored_label(tema::AMBAR, format!("Não deu para mudar: {aviso}"));
+            }
+            if self.demonstracao {
+                ui.add_space(8.0);
+                nota(
+                    ui,
+                    "No modo demonstração o sistema não é tocado: a chave só muda aqui.",
+                );
+            }
+        });
+        ui.add_space(12.0);
+        cartao(ui, "Botão PS", |ui| {
+            // Bloqueada até existir o controle Xbox virtual (issue 18).
+            let mut ainda_nao = false;
+            ui.add_enabled_ui(false, |ui| {
+                desenho::linha_com_chave(
+                    ui,
+                    "Botão PS como botão Xbox",
+                    "Vem com o controle Xbox virtual: com ele, o PS vira o botão Xbox de \
+                     verdade para o Windows, a Game Bar e o app Xbox.",
+                    &mut ainda_nao,
+                );
+            });
+            ui.add_space(8.0);
+            nota(
+                ui,
+                "O PS5-REVENGE não age sobre o botão PS: o aperto segue para quem já lê o \
+                 controle, como a Steam aberta. O Windows, a Game Bar e o app Xbox só entendem \
+                 controle de Xbox.",
+            );
+        });
+        ui.add_space(12.0);
+        cartao(ui, "Bandeja", |ui| {
+            if self.bandeja.is_none() {
+                ui.label(
+                    "A bandeja não abriu neste sistema: a janela fica sempre à vista e fechar \
+                     encerra o aplicativo.",
+                );
+                return;
+            }
+            if desenho::linha_com_chave(
+                ui,
+                "Manter na bandeja ao fechar",
+                "Fechar a janela deixa o aplicativo na bandeja, cuidando do controle; um clique \
+                 no ícone traz a janela de volta. Desligada, fechar a janela encerra o \
+                 aplicativo.",
+                &mut self.manter_na_bandeja,
+            ) {
+                self.trocar_a_bandeja();
+            }
+            if let Some(aviso) = &self.aviso_da_escolha_da_bandeja {
+                ui.colored_label(tema::AMBAR, format!("Não deu para guardar: {aviso}"));
+            }
+            ui.add_space(8.0);
+            nota(
+                ui,
+                if self.demonstracao {
+                    "No modo demonstração a escolha não é guardada: vale só até fechar."
+                } else {
+                    "Com a chave ligada, para encerrar de vez use \"Sair\" no menu do ícone \
+                     (botão direito)."
+                },
+            );
+        });
+        ui.add_space(12.0);
+        cartao(ui, "Ajustes guardados", |ui| {
+            ui.label(
+                "Luz, LEDs, gatilhos, touchpad, áudio e tema ficam guardados: ao abrir de \
+                 novo, voltam como estavam, e o controle recebe tudo a cada conexão.",
+            );
+            if let Some(aviso) = &self.aviso_dos_ajustes {
+                ui.colored_label(tema::AMBAR, aviso);
+            }
+            ui.add_space(8.0);
+            if self.demonstracao {
+                nota(
+                    ui,
+                    "No modo demonstração nada é lido nem guardado: tudo vale só até fechar.",
+                );
+            } else if let Ok(pasta) = inicio::pasta_de_configuracao() {
+                nota(
+                    ui,
+                    &format!(
+                        "Arquivo: {}",
+                        pasta.join(super::guardados::ARQUIVO).display()
+                    ),
+                );
+            }
+        });
+    }
+
+    /// Guarda a escolha da chave "Manter na bandeja ao fechar". Na
+    /// demonstração, a escolha vale só até fechar.
+    fn trocar_a_bandeja(&mut self) {
+        if self.demonstracao {
+            return;
+        }
+        self.aviso_da_escolha_da_bandeja =
+            preferencias::escolher_manter_na_bandeja(self.manter_na_bandeja).err();
+    }
+
+    /// Leva ao sistema a escolha da chave "Começar com o sistema" e mostra o
+    /// que ficou valendo de fato.
+    fn trocar_o_inicio(&mut self) {
+        if self.demonstracao {
+            return;
+        }
+        let escolha = inicio::escolher(self.com_o_sistema);
+        let agora = inicio::ligado();
+        self.aviso_do_inicio = escolha.err().or_else(|| agora.as_ref().err().cloned());
+        if let Ok(ligado) = agora {
+            self.com_o_sistema = ligado;
+        }
+    }
+
+    pub(super) fn pagina_sobre(&mut self, ui: &mut Ui) {
+        desenho::cabecalho(ui, "Sobre", "O que já funciona e o que vem por aí.");
+        cartao(ui, "Em breve", |ui| {
+            for item in [
+                "Jogos do PC enxergando o DualSense como um controle que já entendem, com a vibração do jogo chegando a ele.",
+                "Som e háptica pelo Bluetooth.",
+                "Perfis por jogo e atalho no controle para ligar o mouse.",
+            ] {
+                ui.label(format!("•  {item}"));
+            }
+        });
+        ui.add_space(12.0);
+        cartao(ui, "Modo demonstração", |ui| {
+            ui.label(
+                "Para ver a interface sem controle, abra com a opção --demonstracao: um \
+                 controle imaginário aperta as teclas sozinho.",
+            );
+        });
+        ui.add_space(12.0);
+        nota(ui, &format!("PS5-REVENGE {}", env!("CARGO_PKG_VERSION")));
+    }
+}

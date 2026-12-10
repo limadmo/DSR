@@ -47,6 +47,7 @@ pub mod entrada;
 pub mod gatilho;
 pub mod haptica;
 pub mod saida;
+pub mod toque;
 pub mod versao;
 
 /// Identificador de fabricante da Sony no USB e no Bluetooth.

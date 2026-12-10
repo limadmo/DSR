@@ -4,6 +4,13 @@
 
 Software para usar os recursos do controle de PS5 (DualSense): luz, vibração, gatilhos adaptáveis, sensores e háptica. Tem de funcionar em Windows, Linux e macOS e é feito para distribuir a outras pessoas.
 
+O que quem instala ganha (dono, 09/12/2026, registrado na #2):
+
+1. Os jogos do PC usam o DualSense como um controle que já entendem, e a vibração dos jogos chega ao controle.
+2. Um painel de ajustes: luz, gatilhos, volume, mudo, bateria e afins.
+
+Ser só uma base (API) para outros programadores ficou de fora, por ora.
+
 ## Decisões de arquitetura (dono, 08/12/2026)
 
 Cada decisão está na issue indicada. Não mude nenhuma sem perguntar.

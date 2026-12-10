@@ -69,6 +69,13 @@ pub struct Calibracao {
 }
 
 impl Calibracao {
+    /// Calibração de reserva, para quando o controle não manda a dele: a faixa
+    /// nominal dos sensores, ±2048 °/s e ±4 g, sem viés.
+    pub const RESERVA: Self = Self {
+        eixos_do_giroscopio: [RESERVA_DO_GIROSCOPIO; 3],
+        eixos_do_acelerometro: [RESERVA_DO_ACELEROMETRO; 3],
+    };
+
     /// Lê o relatório de calibração, com o byte de identificador na frente.
     ///
     /// Só os [`TAMANHO`] primeiros bytes são usados; o resto do buffer é
@@ -568,6 +575,14 @@ mod testes {
                 Err(ErroCalibracao::RelatorioDesconhecido)
             );
         }
+    }
+
+    #[test]
+    fn a_reserva_usa_a_faixa_nominal() {
+        let c = Calibracao::RESERVA;
+        assert_eq!(c.acelerometro([0, 8192, -8192]), [0, 8192, -8192]);
+        let [giro, _, _] = c.giroscopio([i16::MAX, 0, 0]);
+        assert_eq!(giro, 2048 * GIROSCOPIO_UNIDADES_POR_GRAU_POR_SEGUNDO);
     }
 
     #[test]
