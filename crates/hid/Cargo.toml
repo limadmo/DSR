@@ -1,0 +1,23 @@
+[package]
+name = "ds-hid"
+description = "Acha, abre e conversa com o DualSense pelo HID do sistema, em modo usuário, usando o núcleo para os bytes. Não imprime nada."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+ds-nucleo = { path = "../nucleo" }
+
+# Implementações em Rust sobre a API de cada sistema, sem a biblioteca hidapi
+# em C, onde existe. No macOS o hidapi só tem a implementação em C.
+[target.'cfg(windows)'.dependencies]
+hidapi = { version = "2.6.7", default-features = false, features = ["windows-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+hidapi = { version = "2.6.7", default-features = false, features = ["linux-native"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+hidapi = { version = "2.6.7", default-features = false }
+
+[lints]
+workspace = true

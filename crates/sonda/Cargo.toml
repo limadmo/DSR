@@ -1,0 +1,19 @@
+[package]
+name = "ds-sonda"
+description = "Programa de teste, só de desenvolvimento: lê um DualSense real por HID e confere o que o núcleo entende."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Áudio do sistema, para o dispositivo de som que o controle vira por USB.
+# Rust puro sobre o áudio do Windows, sem recursos opcionais. Licença Apache-2.0.
+cpal = "0.18.2"
+ds-nucleo = { path = "../nucleo" }
+# Implementação em Rust sobre windows-sys, sem a biblioteca hidapi em C.
+# Por ora a sonda só compila no Windows; Linux e macOS ficam para as cascas.
+hidapi = { version = "2.6.7", default-features = false, features = ["windows-native"] }
+opus = "0.4.0"
+
+[lints]
+workspace = true
