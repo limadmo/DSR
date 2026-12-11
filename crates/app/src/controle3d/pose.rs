@@ -4,7 +4,7 @@ use std::f32::consts::{PI, TAU};
 
 use ds_nucleo::entrada::{Direcional, Entrada};
 
-use super::modelo::{DOBRADICA_DO_GATILHO, Encaixes, Forma, PIVO_DO_ANALOGICO};
+use super::modelo::{CURSO_DO_GATILHO, DOBRADICA_DO_GATILHO, Encaixes, Forma, PIVO_DO_ANALOGICO};
 use super::vetor::{M4, V3, v3};
 
 /// As peças que se mexem, na ordem das instâncias depois do corpo.
@@ -234,8 +234,6 @@ const PIVO_DA_INCLINACAO: V3 = V3 {
 };
 /// Ângulo máximo do analógico, em radianos.
 const INCLINACAO_DO_ANALOGICO: f32 = 0.36;
-/// Ângulo máximo do gatilho, em radianos.
-const CURSO_DO_GATILHO: f32 = 0.45;
 
 /// Monta as 19 instâncias: o corpo e as peças, na ordem de
 /// [`INSTANCIAS_POR_FORMA`].

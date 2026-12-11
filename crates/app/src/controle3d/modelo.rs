@@ -34,6 +34,12 @@ const RAIO_DO_BOTAO: f32 = 5.0;
 pub const PIVO_DO_ANALOGICO: f32 = 14.0;
 /// Eixo do gatilho L2, no plano yz (y, z): no alto, dentro da carcaça.
 pub const DOBRADICA_DO_GATILHO: [f32; 2] = [4.0, -46.0];
+/// Ângulo do gatilho no fim do curso, em radianos.
+pub const CURSO_DO_GATILHO: f32 = 0.45;
+/// Folga do vão do gatilho no corpo, em volta da lâmina.
+const FOLGA_DO_VAO: f32 = 0.5;
+/// Quantas posições da lâmina, do repouso ao fim do curso, cavam o vão.
+const POSICOES_DO_VAO: u16 = 24;
 /// Fundo da carcaça dos gatilhos, nas laterais de trás do corpo.
 const FUNDO_DA_CARCACA: f32 = -22.0;
 /// Altura do topo do gatilho, logo abaixo do ombro.
@@ -327,7 +333,36 @@ pub fn distancia_ao_corpo(campo: &Campo, encaixes: &Encaixes, p: V3) -> f32 {
         let rebaixo = (raio - RAIO_DO_BOTAO - 0.7).max(encaixes.acao.y - 0.8 - p.y);
         s = subtracao_suave(s, rebaixo, 0.5);
     }
-    s
+    // Vão por onde os gatilhos entram no corpo ao serem apertados.
+    match vao_do_gatilho(p) {
+        Some(vao) => subtracao_suave(s, vao - FOLGA_DO_VAO, 0.8),
+        None => s,
+    }
+}
+
+/// Distância ao volume que a lâmina do L2 (e, espelhada, a do R2) varre do
+/// repouso ao fim do curso. O corpo perde esse volume: sem ele, a ponta da
+/// lâmina entra na empunhadura ao ser apertada, e o corpo aparece por cima
+/// dela como um buraco (issue 36). `None` longe dos gatilhos.
+fn vao_do_gatilho(p: V3) -> Option<f32> {
+    // O R2 é o espelho do L2.
+    let q = v3(-p.x.abs(), p.y, p.z);
+    // Longe dos gatilhos, nada a cavar.
+    if !(-65.0..=-35.0).contains(&q.x)
+        || !(-27.0..=10.0).contains(&q.y)
+        || !(-65.0..=-16.0).contains(&q.z)
+    {
+        return None;
+    }
+    let [dy, dz] = DOBRADICA_DO_GATILHO;
+    (0..=POSICOES_DO_VAO)
+        .map(|i| {
+            // Desfaz o giro do gatilho apertado (ver `pose::instancias`).
+            let (s, c) = (CURSO_DO_GATILHO * f32::from(i) / f32::from(POSICOES_DO_VAO)).sin_cos();
+            let (y, z) = (q.y - dy, q.z - dz);
+            gatilho(v3(q.x, dy + c * y - s * z, dz + s * y + c * z))
+        })
+        .reduce(f32::min)
 }
 
 /// Botão de ação: baixo, com o topo levemente abaulado.
@@ -383,6 +418,7 @@ fn capsula(a: f32, b: f32, metade: f32) -> f32 {
 #[cfg(test)]
 mod testes {
     use super::*;
+    use crate::controle3d::vetor::M4;
 
     #[test]
     fn o_modelo_tem_todas_as_formas() {
@@ -459,13 +495,53 @@ mod testes {
             .map(|v| v.posicao.y)
             .fold(f32::MAX, f32::min);
         assert!(mais_baixo > FUNDO_DA_CARCACA - 0.5, "{mais_baixo}");
-        // A frente da lâmina fica dentro do corpo; a face de trás, fora.
+        // A frente da lâmina fica no vão do corpo, com corpo à frente dele; a
+        // face de trás fica fora.
         let frente = v3(-50.5, -8.0, -40.0);
-        assert!(gatilho(frente) < 0.0 && corpo(frente) < 0.0);
+        assert!(gatilho(frente) < 0.0 && vao_do_gatilho(frente).is_some_and(|v| v < 0.0));
+        assert!(corpo(v3(-50.5, -8.0, -30.0)) < 0.0);
         let face = v3(-50.5, -8.0, -53.0);
         assert!(gatilho(face) < 0.0 && corpo(face) > 0.0);
         // No meio, entre os gatilhos, o corpo continua fino.
         assert!(corpo(v3(0.0, -14.0, -40.0)) > 0.0);
-        assert!(corpo(v3(-50.5, -14.0, -40.0)) < 0.0);
+        // Nas laterais de trás, o fundo desce até a carcaça (o vão do
+        // gatilho é cavado depois).
+        assert!(fundo(-50.5, -40.0) < -14.0);
+    }
+
+    #[test]
+    fn a_lamina_apertada_nao_fura_no_corpo() {
+        // Issue 36: com o curso alto, a ponta entrava na empunhadura e o
+        // corpo aparecia por cima da lâmina, como um buraco.
+        let modelo = montar(Detalhe::Rascunho);
+        let corpo = |p| distancia_ao_corpo(&modelo.campo, &modelo.encaixes, p);
+        let [dy, dz] = DOBRADICA_DO_GATILHO;
+        let dobradica = v3(0.0, dy, dz);
+        let malha = modelo.malha(Forma::Gatilho);
+        // A parte da lâmina que se vê em repouso.
+        let visiveis: Vec<V3> = malha
+            .vertices
+            .iter()
+            .map(|v| v.posicao)
+            .filter(|&p| corpo(p) > FOLGA_DO_VAO)
+            .collect();
+        assert!(visiveis.len() > 100, "{}", visiveis.len());
+        for passo in 0..=20u8 {
+            let curso = f32::from(passo) / 20.0;
+            let giro = M4::translacao(dobradica)
+                * M4::giro_x(-CURSO_DO_GATILHO * curso)
+                * M4::translacao(-dobradica);
+            for &p in &visiveis {
+                for lado in [1.0, -1.0] {
+                    let q = giro.ponto(p);
+                    let q = v3(q.x * lado, q.y, q.z);
+                    assert!(
+                        corpo(q) > -0.2,
+                        "curso {curso}: {q:?} dentro do corpo ({})",
+                        corpo(q)
+                    );
+                }
+            }
+        }
     }
 }
