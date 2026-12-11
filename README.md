@@ -1,69 +1,136 @@
 # PS5-REVENGE
 
-Programa para usar os recursos do controle de PS5 (DualSense) no PC: luz, vibração, gatilhos adaptáveis, sensores, touchpad, háptica, alto-falante e microfone. Feito em Rust, para Windows, Linux e macOS, e pensado para ser distribuído a outras pessoas.
+**Tudo o que o controle do PS5 sabe fazer, no seu PC.**
 
-> **Estado:** em desenvolvimento. Só o Windows foi testado, com um DualSense pelo Bluetooth. Linux e macOS ainda não têm casca própria (issues #7 e #8). Os testes pelo cabo USB estão suspensos neste projeto (#14).
+<p align="center">
+  <img src="docs/imagens/controle.png" alt="Aba Controle do PS5-REVENGE: o DualSense em 3D, com atalhos para luz, gatilhos, touchpad e bateria" width="900">
+</p>
 
-## O que já funciona
+O DualSense tem luz, gatilhos que resistem ao dedo, touchpad, giroscópio, alto-falante e microfone. No PC, quase nada disso aparece. O PS5-REVENGE é um aplicativo que liga esses recursos e deixa você ajustar cada um, com o controle na tela em 3D mexendo junto com o que você aperta.
 
-Tudo abaixo foi conferido num DualSense real, no Windows, salvo onde a lista diz outra coisa.
+Feito em Rust, para Windows, Linux e macOS.
 
-**Aplicativo (`ps5-revenge`)**
+> **Estado:** em desenvolvimento, ainda sem instalador. Só o Windows foi testado, com um DualSense pelo Bluetooth. Linux e macOS ainda não têm versão própria (#7 e #8).
 
-- Controle em 3D que acompanha os botões, os gatilhos, os direcionais e a inclinação.
-- **Luz:** cor, efeito (fixa, respirar, arco-íris ou cor da bateria), velocidade, brilho e LEDs de jogador.
-- **Gatilhos:** resistência, arma ou vibração em L2 e R2, com os ajustes de cada efeito.
-- **Touchpad como mouse:** mover, clicar, rolar com dois dedos, com sensibilidade e aceleração.
-- **Sensores:** giroscópio, acelerômetro e inclinação, com gráfico e calibração.
+## O que ele faz
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/imagens/luz.png" alt="Aba Luz"><br>
+      <b>Luz</b><br>
+      Cor, brilho e efeito da barra de luz: fixa, respirar, arco-íris ou a cor da bateria. Os LEDs de jogador também.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/imagens/gatilhos.png" alt="Aba Gatilhos"><br>
+      <b>Gatilhos adaptáveis</b><br>
+      Resistência, arma ou vibração no L2 e no R2, cada um com os seus ajustes. Você sente no dedo na hora.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/imagens/touchpad.png" alt="Aba Touchpad"><br>
+      <b>Touchpad como mouse</b><br>
+      Mover, clicar e rolar com dois dedos, com sensibilidade e aceleração. Vale para o sistema todo.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/imagens/sensores.png" alt="Aba Sensores"><br>
+      <b>Sensores</b><br>
+      Giroscópio, acelerômetro e inclinação ao vivo, com gráfico e calibração.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/imagens/audio.png" alt="Aba Áudio"><br>
+      <b>Som pelo Bluetooth</b><br>
+      O alto-falante do controle toca o som do PC. O botão de mudo, a chave na tela e a luz laranja andam juntos, e um medidor mostra a sua voz no microfone.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/imagens/jogos.png" alt="Aba Configurações, com o cartão Controle para os jogos"><br>
+      <b>Controle para os jogos (experimental)</b><br>
+      Os jogos passam a ver um controle Xbox ou um DualSense de cabo, mesmo com o seu ligado pelo Bluetooth. Veja o estado mais abaixo.
+    </td>
+  </tr>
+</table>
+
+E mais:
+
+- **O controle em 3D** acompanha os botões, os gatilhos, os direcionais, os analógicos e a inclinação.
 - **Vibração de teste** no lado esquerdo, no direito ou nos dois.
-- **Áudio pelo Bluetooth:**
-  - *Microfone ligado:* o botão de mudo do controle, a chave na tela e a luz laranja andam juntos.
-  - *Medidor de voz:* barra com o nível da voz captada pelo microfone do controle.
-  - *Som do PC no controle:* o alto-falante do controle toca o que sai na saída de som padrão do Windows.
-- **Áudio pelo cabo:** mudo do microfone, saída (fone, alto-falante, os dois) e volumes.
-- Bateria, versão do firmware e tipo de conexão.
-- Temas: seguir o sistema, claro, escuro, estilo PS5 e estilo Xbox.
-- Fica na bandeja do sistema, pode abrir com o Windows e guarda os ajustes entre aberturas.
-- Modo demonstração, com um controle imaginário, para ver a interface sem o aparelho.
+- **Bateria**, versão do firmware e tipo de conexão sempre à vista.
+- **Pelo cabo:** mudo do microfone, saída de som (fone, alto-falante ou os dois) e volumes.
+- **Fica na bandeja do sistema**, pode abrir junto com o Windows e guarda os seus ajustes.
 
-**Ainda não**
+### Cinco temas
 
-- Os jogos não veem o controle pelo Bluetooth como um DualSense de cabo, e a vibração dos jogos não chega a ele (#15, #2).
-- A voz do microfone não aparece no Windows como microfone: Discord e jogos não a usam. Para isso é preciso um dispositivo de som virtual, que é driver.
+Seguir o sistema, claro, escuro, estilo PS5 e estilo Xbox.
+
+<p align="center">
+  <img src="docs/imagens/temas.png" alt="O aplicativo nos temas escuro, claro e estilo Xbox">
+</p>
+
+## Veja sem ter o controle
+
+O modo demonstração abre o aplicativo com um controle imaginário, que aperta as teclas sozinho. Nada do sistema é tocado. Todas as imagens desta página foram tiradas assim.
+
+```
+ps5-revenge --demonstracao --janela
+```
+
+## Controle para os jogos
+
+Muitos jogos de PC só entendem controle de Xbox, e os que entendem o DualSense costumam pedir o cabo. Na aba Configurações você escolhe o que os jogos veem:
+
+- **Controle Xbox:** um Xbox 360 com fio, virtual.
+- **DualSense de cabo:** um DualSense virtual, com a placa de som dele.
+
+O aplicativo faz a ponte com o controle real pelo Bluetooth e devolve a ele a vibração que o jogo pede. Enquanto o virtual está ligado, o controle real fica escondido dos jogos, para não aparecer em dobro.
+
+**O que já foi conferido:** os dois controles virtuais foram reconhecidos por um Linux, pelo protocolo USB/IP. No DualSense virtual passaram os botões, os comandos de volta, o som, o microfone e o volume.
+
+**O que falta:** o teste no Windows, com jogos de verdade (#33). Por isso o recurso está marcado como experimental.
+
+**Do que ele precisa no Windows:** o [usbip-win2](https://github.com/vadimgrn/usbip-win2) e o [HidHide](https://github.com/nefarius/HidHide), dois drivers de outros projetos, já assinados. Atenção: o usbip-win2 já causou tela azul em algumas máquinas. Instale por sua conta e risco.
+
+## O que ainda não funciona
+
+- O controle para os jogos ainda não foi testado no Windows (#33).
+- A voz do microfone não aparece no Windows como microfone: o Discord e os jogos não a usam.
 - O controle não aparece como saída de som no Windows: é o aplicativo que copia o som para ele, com um pequeno atraso.
 - O botão PS não age como o botão Xbox (#18).
+- Os testes pelo cabo USB estão suspensos neste projeto (#14).
 
 ## Cuidados conhecidos
 
 - **Steam aberta + microfone pelo Bluetooth:** ligar o medidor de voz com a Steam aberta derrubou o controle nos testes. Feche a Steam antes de ligar. A aba Áudio avisa quando a Steam está aberta.
 - **Game Bar do Windows (Win+G):** com ela aberta, o touchpad e os botões não chegam a ela. É um limite do Windows.
 
-## Como compilar
+## Como instalar
 
-Precisa de:
+Ainda não há instalador: por enquanto é preciso compilar. Você precisa de:
 
 - Rust estável (o projeto usa a edição 2024).
 - No Windows, as Ferramentas de Build do Visual Studio 2022.
-- `cmake` no PATH: o aplicativo e a sonda compilam o libopus (em C) junto. O `cmake` que vem com as Ferramentas de Build do Visual Studio serve:
+- `cmake` no PATH: o aplicativo compila o libopus (em C) junto. O `cmake` que vem com as Ferramentas de Build do Visual Studio serve:
   `C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin`
 
-Depois:
+Depois, na pasta do projeto:
 
 ```
 cargo build --release
 ```
 
-Os programas ficam em `target/release/`.
+O aplicativo fica em `target/release/ps5-revenge` (`ps5-revenge.exe` no Windows).
 
 ## Como usar
 
-### Aplicativo
+Ligue o DualSense ao PC pelo Bluetooth e abra o aplicativo:
 
 ```
-ps5-revenge
+ps5-revenge --janela
 ```
 
-Por padrão ele abre na bandeja do sistema. Opções:
+Sem opção nenhuma, ele abre direto na bandeja do sistema. Opções:
 
 | Opção | O que faz |
 |---|---|
@@ -75,7 +142,22 @@ Por padrão ele abre na bandeja do sistema. Opções:
 
 Os ajustes ficam em `ajustes.txt`, na pasta de configuração do usuário (`%APPDATA%\PS5-REVENGE` no Windows).
 
-### Sonda (só para desenvolvimento)
+## Para quem desenvolve
+
+### Organização
+
+| Crate | O que é |
+|---|---|
+| `crates/nucleo` (`ds-nucleo`) | O protocolo do DualSense, em `no_std`: lê os relatórios que o controle manda e monta os que ele recebe. Não fala com o aparelho nem com o sistema, e é testado sem controle. |
+| `crates/hid` (`ds-hid`) | Acha, abre e conversa com o controle pelo HID do sistema, em modo usuário. |
+| `crates/usbip` (`ds-usbip`) | O protocolo USB/IP do lado do servidor. Não sabe nada do DualSense. |
+| `crates/virtual` (`ds-virtual`) | Os controles USB virtuais servidos por USB/IP: o Xbox 360 com fio e o DualSense de cabo. |
+| `crates/app` (`ds-app`) | O aplicativo (`ps5-revenge`), feito com `egui`. |
+| `crates/sonda` (`ds-sonda`) | Programa de teste que confere o núcleo contra um controle real. |
+
+As decisões de arquitetura estão em `CLAUDE.md` e nas issues do repositório.
+
+### Sonda
 
 `ds-sonda` fala direto com o controle e mostra os bytes. Serve para conferir o núcleo contra o aparelho real e para experimentos.
 
@@ -88,18 +170,7 @@ ds-sonda escutar 8000
 ds-sonda ajuda
 ```
 
-## Organização
-
-| Crate | O que é |
-|---|---|
-| `crates/nucleo` (`ds-nucleo`) | O protocolo do DualSense, em `no_std`: lê os relatórios que o controle manda e monta os que ele recebe. Não fala com o aparelho nem com o sistema, e é testado sem controle. |
-| `crates/hid` (`ds-hid`) | Acha, abre e conversa com o controle pelo HID do sistema, em modo usuário. |
-| `crates/app` (`ds-app`) | O aplicativo de ajustes (`ps5-revenge`), feito com `egui`. |
-| `crates/sonda` (`ds-sonda`) | Programa de teste que confere o núcleo contra um controle real. |
-
-As decisões de arquitetura estão em `CLAUDE.md` e nas issues do repositório.
-
-## Verificação
+### Verificação
 
 Cada mudança é verificada à mão, antes do commit:
 
@@ -116,6 +187,8 @@ A última linha prova que o núcleo compila sem a biblioteca padrão.
 
 O formato dos relatórios veio da leitura de projetos abertos (como o driver `hid-playstation` do Linux e o `dualsensectl`) e de testes no controle real. Nenhum código deles foi copiado. Não há documentação pública da Sony.
 
+Os controles virtuais usam bytes de descritores e de respostas do [DSZ](https://github.com/MaximumFreak/dsz), de licença MIT, com a atribuição no código.
+
 ## Licença
 
-Ainda não definida (#28). PlayStation, PS5 e DualSense são marcas da Sony Interactive Entertainment; este projeto não tem ligação com a Sony.
+Ainda não definida (#28). PlayStation, PS5 e DualSense são marcas da Sony Interactive Entertainment; Xbox é marca da Microsoft. Este projeto não tem ligação com nenhuma das duas.
