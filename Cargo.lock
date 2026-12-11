@@ -914,6 +914,8 @@ dependencies = [
  "cpal",
  "ds-hid",
  "ds-nucleo",
+ "ds-usbip",
+ "ds-virtual",
  "eframe",
  "enigo",
  "opus",
@@ -941,6 +943,18 @@ dependencies = [
  "ds-nucleo",
  "hidapi",
  "opus",
+]
+
+[[package]]
+name = "ds-usbip"
+version = "0.1.0"
+
+[[package]]
+name = "ds-virtual"
+version = "0.1.0"
+dependencies = [
+ "ds-nucleo",
+ "ds-usbip",
 ]
 
 [[package]]

@@ -19,6 +19,7 @@ use ds_nucleo::saida::{Cor, SaidaDeAudio};
 use ds_nucleo::toque::{Ajustes, SENSIBILIDADE_MAXIMA, SENSIBILIDADE_MINIMA};
 
 use super::gatilhos::{EscolhaDeGatilho, TipoDeEfeito};
+use crate::controle_virtual::ParaJogos;
 use crate::luz::{EfeitoDeLuz, Luz};
 use crate::servico::{Audio, Desejado, SomDoPc};
 use crate::som_do_pc::VOLUME_MAXIMO;
@@ -80,6 +81,8 @@ pub struct Guardados {
     pub audio: Option<Audio>,
     /// Som do PC no alto-falante do controle, pelo Bluetooth.
     pub som_do_pc: SomDoPc,
+    /// Controle virtual que os jogos veem.
+    pub para_jogos: ParaJogos,
     /// Touchpad como mouse.
     pub mouse_ligado: bool,
     /// Sensibilidade, rolagem e cliques do mouse.
@@ -97,6 +100,7 @@ impl Default for Guardados {
             gatilhos: [EscolhaDeGatilho::default(); 2],
             audio: padrao.audio,
             som_do_pc: padrao.som_do_pc,
+            para_jogos: padrao.para_jogos,
             mouse_ligado: false,
             ajustes_do_mouse: Ajustes::PADRAO,
         }
@@ -114,6 +118,7 @@ impl Guardados {
             gatilho_direito: self.gatilhos[1].efeito(),
             audio: self.audio,
             som_do_pc: self.som_do_pc,
+            para_jogos: self.para_jogos,
             // O medidor liga o microfone e pode derrubar o controle com a
             // Steam aberta: começa sempre desligado.
             medidor_de_voz: false,
@@ -183,6 +188,7 @@ impl Guardados {
             format!("audio.volume_do_fone = {}", audio.volume_do_fone),
             format!("som_do_pc = {}", sim_ou_nao(self.som_do_pc.ligado)),
             format!("som_do_pc.volume = {}", self.som_do_pc.volume),
+            format!("controle_para_jogos = {}", self.para_jogos.chave()),
         ]);
         let mouse = self.ajustes_do_mouse;
         linhas.extend([
@@ -254,6 +260,7 @@ impl Guardados {
             "audio.volume_do_fone" => trocar(&mut audio.volume_do_fone, numero(valor)),
             "som_do_pc" => trocar(&mut self.som_do_pc.ligado, booleano(valor)),
             "som_do_pc.volume" => trocar(&mut self.som_do_pc.volume, numero(valor)),
+            "controle_para_jogos" => trocar(&mut self.para_jogos, ParaJogos::da_chave(valor)),
             "mouse" => trocar(&mut self.mouse_ligado, booleano(valor)),
             "mouse.sensibilidade" => trocar(&mut mouse.sensibilidade, numero(valor)),
             "mouse.aceleracao" => trocar(&mut mouse.aceleracao, booleano(valor)),
@@ -396,6 +403,7 @@ mod testes {
                 ligado: true,
                 volume: 40,
             },
+            para_jogos: ParaJogos::Xbox360,
             mouse_ligado: true,
             ajustes_do_mouse: Ajustes {
                 sensibilidade: 250,

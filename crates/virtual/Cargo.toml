@@ -1,0 +1,13 @@
+[package]
+name = "ds-virtual"
+description = "Controles USB virtuais servidos por USB/IP: o Xbox 360 com fio e o DualSense de cabo. Monta descritores e relatórios; não fala com o controle real."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+ds-nucleo = { path = "../nucleo" }
+ds-usbip = { path = "../usbip" }
+
+[lints]
+workspace = true

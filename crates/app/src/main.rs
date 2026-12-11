@@ -14,6 +14,7 @@
 
 mod bandeja;
 mod controle3d;
+mod controle_virtual;
 mod demonstracao;
 mod desenho;
 mod dualsense;

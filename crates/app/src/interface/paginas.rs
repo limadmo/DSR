@@ -12,6 +12,7 @@ use super::gatilhos::TipoDeEfeito;
 use super::{
     Aplicativo, Pagina, QUADRO_DA_ANIMACAO, nome_do_estado_da_bateria, nome_do_transporte,
 };
+use crate::controle_virtual::{self, ParaJogos, Situacao as SituacaoDoVirtual};
 use crate::desenho::{self, Cena, cartao, etiqueta, nota};
 use crate::dualsense::COR_DO_MUDO;
 use crate::icones::Icone;
@@ -1005,7 +1006,7 @@ impl Aplicativo {
         }
     }
 
-    pub(super) fn pagina_configuracoes(&mut self, ui: &mut Ui) {
+    pub(super) fn pagina_configuracoes(&mut self, ui: &mut Ui, estado: &Estado) {
         desenho::cabecalho(
             ui,
             "Configurações",
@@ -1032,24 +1033,56 @@ impl Aplicativo {
             }
         });
         ui.add_space(12.0);
-        cartao(ui, "Botão PS", |ui| {
-            // Bloqueada até existir o controle Xbox virtual (issue 18).
-            let mut ainda_nao = false;
-            ui.add_enabled_ui(false, |ui| {
-                desenho::linha_com_chave(
-                    ui,
-                    "Botão PS como botão Xbox",
-                    "Vem com o controle Xbox virtual: com ele, o PS vira o botão Xbox de \
-                     verdade para o Windows, a Game Bar e o app Xbox.",
-                    &mut ainda_nao,
-                );
+        cartao(ui, "Controle para os jogos", |ui| {
+            let antes = self.desejado.para_jogos;
+            ui.horizontal_wrapped(|ui| {
+                for tipo in ParaJogos::TODOS {
+                    ui.selectable_value(&mut self.desejado.para_jogos, tipo, tipo.nome());
+                }
             });
-            ui.add_space(8.0);
+            if self.desejado.para_jogos != antes {
+                self.aplicar();
+            }
+            ui.add_space(6.0);
+            let situacao = &estado.controle_para_jogos;
+            let cor = match situacao {
+                SituacaoDoVirtual::Falhou(_) => Some(tema::AMBAR),
+                SituacaoDoVirtual::Ligado(_) => Some(tema::VERDE),
+                _ => None,
+            };
+            etiqueta(ui, &situacao.to_string(), cor);
+            ui.add_space(6.0);
+            match self.desejado.para_jogos {
+                ParaJogos::Nenhum => nota(
+                    ui,
+                    "Os jogos veem o DualSense como o Windows o mostra: muitos só entendem \
+                     controle de Xbox.",
+                ),
+                ParaJogos::Xbox360 => nota(
+                    ui,
+                    "Os jogos veem um controle de Xbox 360 com fio, e a vibração deles chega ao \
+                     DualSense. O botão PS vira o botão Xbox, também para a Game Bar.",
+                ),
+                ParaJogos::DualSense => nota(
+                    ui,
+                    "Os jogos veem um DualSense de cabo, com luz, gatilhos e vibração. O som e a \
+                     háptica que os jogos mandam ainda não chegam ao controle.",
+                ),
+            }
+            if let Err(falta) = controle_virtual::ferramentas_instaladas() {
+                nota(
+                    ui,
+                    &format!(
+                        "Precisa do usbip-win2 e do HidHide instalados, drivers de outros \
+                         projetos, já assinados. Agora: {falta}."
+                    ),
+                );
+            }
             nota(
                 ui,
-                "O PS5-REVENGE não age sobre o botão PS: o aperto segue para quem já lê o \
-                 controle, como a Steam aberta. O Windows, a Game Bar e o app Xbox só entendem \
-                 controle de Xbox.",
+                "Experimental, só pelo Bluetooth. O controle real fica escondido dos jogos \
+                 enquanto o virtual está ligado. O usbip-win2 já deu tela azul em algumas \
+                 máquinas.",
             );
         });
         ui.add_space(12.0);
