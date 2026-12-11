@@ -409,6 +409,7 @@ impl Aplicativo {
             gatilhos: self.gatilhos,
             audio: self.desejado.audio,
             som_do_pc: self.desejado.som_do_pc,
+            para_jogos: self.desejado.para_jogos,
             mouse_ligado: self.mouse_ligado,
             ajustes_do_mouse: self.ajustes_do_mouse,
         }
@@ -775,7 +776,7 @@ impl eframe::App for Aplicativo {
                             Pagina::Sensores => self.pagina_sensores(ui, &estado),
                             Pagina::Audio => self.pagina_audio(ui, &estado),
                             Pagina::Temas => self.pagina_temas(ui),
-                            Pagina::Configuracoes => self.pagina_configuracoes(ui),
+                            Pagina::Configuracoes => self.pagina_configuracoes(ui, &estado),
                             Pagina::Sobre => self.pagina_sobre(ui),
                         }
                     });

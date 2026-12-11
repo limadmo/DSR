@@ -1,0 +1,11 @@
+[package]
+name = "ds-usbip"
+description = "Protocolo USB/IP do lado do servidor: lê os pedidos do cliente e escreve as respostas. Não sabe nada do DualSense e não abre conexão."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

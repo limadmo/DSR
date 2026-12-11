@@ -20,7 +20,8 @@ const ID_USB: u8 = 0x02;
 const ID_BLUETOOTH: u8 = 0x31;
 /// Marca que o relatório por Bluetooth precisa levar no terceiro byte.
 const MARCA_BLUETOOTH: u8 = 0x10;
-const TAMANHO_COMUM: usize = 47;
+/// Tamanho do conteúdo que é igual nos dois transportes.
+pub const TAMANHO_COMUM: usize = 47;
 const INICIO_COMUM_USB: usize = 1;
 const INICIO_COMUM_BLUETOOTH: usize = 3;
 const INICIO_CRC: usize = TAMANHO_BLUETOOTH - 4;
@@ -368,10 +369,7 @@ impl Saida {
     /// Relatório de saída por USB, com o byte de identificador na frente.
     #[must_use]
     pub fn para_usb(&self) -> [u8; TAMANHO_USB] {
-        let mut relatorio = [0u8; TAMANHO_USB];
-        relatorio[0] = ID_USB;
-        gravar(&mut relatorio, INICIO_COMUM_USB, &self.parte_comum());
-        relatorio
+        usb_da_parte_comum(&self.parte_comum())
     }
 
     /// Relatório de saída por Bluetooth, com identificador, sequência e CRC.
@@ -380,16 +378,7 @@ impl Saida {
     /// a sequência a cada envio, de 0 a 15, e volta a 0 depois do 15.
     #[must_use]
     pub fn para_bluetooth(&self, sequencia: u8) -> [u8; TAMANHO_BLUETOOTH] {
-        let mut relatorio = [0u8; TAMANHO_BLUETOOTH];
-        relatorio[0] = ID_BLUETOOTH;
-        relatorio[1] = (sequencia & 0x0F) << 4;
-        relatorio[2] = MARCA_BLUETOOTH;
-        gravar(&mut relatorio, INICIO_COMUM_BLUETOOTH, &self.parte_comum());
-        if let Some(conteudo) = relatorio.get(..INICIO_CRC) {
-            let crc = crc32_com_semente(SEMENTE_SAIDA, conteudo);
-            gravar(&mut relatorio, INICIO_CRC, &crc.to_le_bytes());
-        }
-        relatorio
+        bluetooth_da_parte_comum(&self.parte_comum(), sequencia)
     }
 
     /// Os 47 bytes que são iguais nos dois transportes.
@@ -473,6 +462,38 @@ impl Saida {
     }
 }
 
+/// Relatório de saída por USB com a parte comum dada.
+#[must_use]
+pub fn usb_da_parte_comum(comum: &[u8; TAMANHO_COMUM]) -> [u8; TAMANHO_USB] {
+    let mut relatorio = [0u8; TAMANHO_USB];
+    relatorio[0] = ID_USB;
+    gravar(&mut relatorio, INICIO_COMUM_USB, comum);
+    relatorio
+}
+
+/// Relatório de saída por Bluetooth com a parte comum dada: identificador,
+/// sequência (4 bits baixos), marca e CRC.
+///
+/// Serve para repassar ao controle real o que um jogo mandou ao DualSense
+/// de cabo virtual: o relatório 0x02 do USB leva a mesma parte comum depois
+/// do identificador.
+#[must_use]
+pub fn bluetooth_da_parte_comum(
+    comum: &[u8; TAMANHO_COMUM],
+    sequencia: u8,
+) -> [u8; TAMANHO_BLUETOOTH] {
+    let mut relatorio = [0u8; TAMANHO_BLUETOOTH];
+    relatorio[0] = ID_BLUETOOTH;
+    relatorio[1] = (sequencia & 0x0F) << 4;
+    relatorio[2] = MARCA_BLUETOOTH;
+    gravar(&mut relatorio, INICIO_COMUM_BLUETOOTH, comum);
+    if let Some(conteudo) = relatorio.get(..INICIO_CRC) {
+        let crc = crc32_com_semente(SEMENTE_SAIDA, conteudo);
+        gravar(&mut relatorio, INICIO_CRC, &crc.to_le_bytes());
+    }
+    relatorio
+}
+
 /// Copia `origem` para `destino` a partir de `inicio`, sem caminho de pânico.
 ///
 /// Se não couber, não grava nada. Com os deslocamentos fixos deste arquivo
@@ -489,6 +510,17 @@ pub(crate) fn gravar<const N: usize>(destino: &mut [u8], inicio: usize, origem: 
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn a_parte_comum_do_usb_recompoe_o_mesmo_relatorio_do_bluetooth() {
+        let saida = Saida::nova()
+            .com_vibracao(10, 200, ModoDeVibracao::Classico)
+            .com_led_do_mudo(true);
+        let usb = saida.para_usb();
+        let comum: [u8; TAMANHO_COMUM] = usb[1..48].try_into().unwrap();
+        assert_eq!(bluetooth_da_parte_comum(&comum, 7), saida.para_bluetooth(7));
+        assert_eq!(usb_da_parte_comum(&comum), usb);
+    }
 
     /// Parte comum esperada: zero em tudo, menos nos pares
     /// (deslocamento na parte comum, valor), com os deslocamentos da tabela

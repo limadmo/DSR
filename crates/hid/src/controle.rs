@@ -22,7 +22,7 @@ use ds_nucleo::calibracao::{self, Calibracao};
 use ds_nucleo::entrada::{self, Entrada, ErroEntrada};
 use ds_nucleo::haptica::Quadro;
 use ds_nucleo::microfone::{self, BYTES_DO_PACOTE};
-use ds_nucleo::saida::Saida;
+use ds_nucleo::saida::{self, Saida};
 use ds_nucleo::som::{self, Destino};
 use ds_nucleo::versao::{self, Versao};
 use ds_nucleo::{ID_FABRICANTE, ID_PRODUTO_DUALSENSE, ID_PRODUTO_DUALSENSE_EDGE, Transporte};
@@ -41,6 +41,8 @@ const INTERVALO_DA_RECALIBRACAO: Duration = Duration::from_secs(1);
 /// Buffer de leitura de entrada: folga sobre o maior relatório do DualSense
 /// (78 bytes no Bluetooth).
 const TAMANHO_DO_BUFFER_DE_ENTRADA: usize = 256;
+/// Maior relatório de estado guardado: o do Bluetooth.
+const TAMANHO_DO_ULTIMO_ESTADO: usize = 78;
 /// Tamanhos de buffer tentados para a calibração: o do relatório e, se o
 /// sistema recusar, o do maior relatório de configuração do controle.
 const TAMANHOS_DA_CALIBRACAO: [usize; 2] = [calibracao::TAMANHO, versao::TAMANHO];
@@ -295,6 +297,8 @@ impl Hid {
             sequencia_de_saida: 0,
             ultima_recalibracao: None,
             liberacao_pendente: false,
+            ultimo_estado: [0; TAMANHO_DO_ULTIMO_ESTADO],
+            tamanho_do_ultimo_estado: 0,
         };
         let leu = match controle.ler_calibracao() {
             Ok(calibracao) => {
@@ -327,6 +331,11 @@ pub struct Controle {
     /// A liberação da barra de luz foi enviada sem a calibração lida antes:
     /// manda de novo quando a leitura der certo.
     liberacao_pendente: bool,
+    /// O último relatório de estado, como chegou (78 bytes no Bluetooth, 64
+    /// no USB).
+    ultimo_estado: [u8; TAMANHO_DO_ULTIMO_ESTADO],
+    /// Quantos bytes de `ultimo_estado` valem.
+    tamanho_do_ultimo_estado: usize,
 }
 
 impl Controle {
@@ -376,7 +385,12 @@ impl Controle {
             return Ok(None);
         };
         match classificar(entrada::interpretar(dados)) {
-            Lido::Estado(estado) => Ok(Some(Leitura::Estado(estado))),
+            Lido::Estado(estado) => {
+                let n = dados.len().min(TAMANHO_DO_ULTIMO_ESTADO);
+                self.ultimo_estado[..n].copy_from_slice(&dados[..n]);
+                self.tamanho_do_ultimo_estado = n;
+                Ok(Some(Leitura::Estado(estado)))
+            }
             Lido::Voz => Ok(microfone::pacote(dados).map(|pacote| Leitura::Voz(*pacote))),
             Lido::Descartado => Ok(None),
             Lido::ModoReduzido => {
@@ -470,6 +484,46 @@ impl Controle {
             .write(&relatorio)
             .map(|_| ())
             .map_err(|e| Erro::Desconectado(format!("a escrita do som falhou: {e}")))
+    }
+
+    /// O último relatório de estado lido, como chegou do controle. Vazio
+    /// antes da primeira leitura.
+    #[must_use]
+    pub fn ultimo_estado(&self) -> &[u8] {
+        &self.ultimo_estado[..self.tamanho_do_ultimo_estado]
+    }
+
+    /// Lê um relatório de recurso (configuração) do controle, com prazo.
+    /// Devolve o buffer do tamanho pedido, com o identificador no primeiro
+    /// byte. Pelo Bluetooth, os 4 últimos bytes do relatório são o CRC.
+    ///
+    /// # Errors
+    ///
+    /// [`Erro::Desconectado`] quando a leitura falha ou passa do prazo.
+    pub fn ler_recurso(&self, id: u8, tamanho: usize) -> Result<Vec<u8>, Erro> {
+        self.ler_configuracao(id, tamanho)
+    }
+
+    /// Manda ao controle um relatório de saída montado em outro lugar, pela
+    /// parte comum aos dois transportes (ver [`ds_nucleo::saida`]). Serve para
+    /// repassar o que um jogo mandou ao controle virtual.
+    ///
+    /// # Errors
+    ///
+    /// [`Erro::Desconectado`] quando a escrita falha.
+    pub fn enviar_parte_comum(&mut self, comum: &[u8; saida::TAMANHO_COMUM]) -> Result<(), Erro> {
+        let dispositivo = travar(&self.dispositivo)?;
+        let resultado = match self.transporte {
+            Transporte::Usb => dispositivo.write(&saida::usb_da_parte_comum(comum)),
+            Transporte::Bluetooth => {
+                let sequencia = self.sequencia_de_saida;
+                self.sequencia_de_saida = proxima_sequencia(sequencia);
+                dispositivo.write(&saida::bluetooth_da_parte_comum(comum, sequencia))
+            }
+        };
+        resultado
+            .map(|_| ())
+            .map_err(|e| Erro::Desconectado(format!("a escrita falhou: {e}")))
     }
 
     /// Lê o relatório de versão (0x20).

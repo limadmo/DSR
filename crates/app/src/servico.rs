@@ -22,10 +22,13 @@ use ds_nucleo::calibracao::Calibracao;
 use ds_nucleo::entrada::{self, Entrada};
 use ds_nucleo::gatilho::EfeitoGatilho;
 use ds_nucleo::microfone::BYTES_DO_PACOTE;
-use ds_nucleo::saida::{Cor, ModoDeVibracao, Saida, SaidaDeAudio};
+use ds_nucleo::saida::{Cor, ModoDeVibracao, Saida, SaidaDeAudio, TAMANHO_COMUM};
 use ds_nucleo::som::{Destino, NANOSSEGUNDOS_POR_QUADRO};
 use ds_nucleo::toque::{Ajustes, Mouse};
 
+use crate::controle_virtual::{
+    Painel as PainelVirtual, ParaJogos, Situacao as SituacaoDoVirtual, Virtual, espelho_do_controle,
+};
 use crate::demonstracao;
 use crate::luz::{EfeitoDeLuz, Luz};
 use crate::ponteiro::Ponteiro;
@@ -118,6 +121,8 @@ pub struct Estado {
     /// Quantas vezes o controle caiu com o medidor de voz ligado. A cada
     /// queda o serviço desliga o medidor; a interface acompanha por aqui.
     pub quedas_com_o_medidor: u32,
+    /// Como está o controle virtual para os jogos.
+    pub controle_para_jogos: SituacaoDoVirtual,
 }
 
 impl Default for Estado {
@@ -133,6 +138,7 @@ impl Default for Estado {
             som_do_pc: SituacaoDoSom::Desligado,
             voz: None,
             quedas_com_o_medidor: 0,
+            controle_para_jogos: SituacaoDoVirtual::Desligado,
         }
     }
 }
@@ -202,6 +208,8 @@ pub struct Desejado {
     /// Medidor da voz do microfone, pelo Bluetooth (issue 31). Mantém o
     /// microfone ligado no fluxo de som. Não fica guardado.
     pub medidor_de_voz: bool,
+    /// Controle virtual que os jogos veem (issues 2, 15 e 33).
+    pub para_jogos: ParaJogos,
 }
 
 impl Desejado {
@@ -216,6 +224,7 @@ impl Desejado {
         audio: None,
         som_do_pc: SomDoPc::PADRAO,
         medidor_de_voz: false,
+        para_jogos: ParaJogos::Nenhum,
     };
 
     fn saida(&self, transporte: Transporte, cor: Cor) -> Saida {
@@ -383,6 +392,12 @@ struct Trabalho {
     nivel_da_voz: f32,
     /// Quando chegou o último pacote de voz.
     ultima_voz: Option<Instant>,
+    /// O controle virtual para os jogos, enquanto ligado.
+    controle_virtual: Option<Virtual>,
+    /// O controle virtual que falhou: não tenta de novo até o ajuste mudar.
+    falha_do_virtual: Option<ParaJogos>,
+    /// Última vibração que um jogo pediu ao Xbox virtual.
+    vibracao_do_jogo: (u8, u8),
 }
 
 impl Trabalho {
@@ -415,10 +430,15 @@ impl Trabalho {
             escuta: None,
             nivel_da_voz: 0.0,
             ultima_voz: None,
+            controle_virtual: None,
+            falha_do_virtual: None,
+            vibracao_do_jogo: (0, 0),
         }
     }
 
     fn rodar(mut self, recebidos: &Receiver<Comando>) {
+        // Se a abertura anterior fechou com o controle real escondido, mostra.
+        crate::controle_virtual::desfazer_o_que_ficou();
         let mut hid = match Hid::novo() {
             Ok(hid) => hid,
             Err(e) => {
@@ -444,6 +464,12 @@ impl Trabalho {
             let pausa = match aberto {
                 Some(Ok(controle)) => {
                     let seguir = self.conversar(controle, recebidos);
+                    // O jogo não fica com um botão preso.
+                    match self.controle_virtual.as_ref().map(Virtual::painel) {
+                        Some(PainelVirtual::Xbox(p)) => p.soltar(),
+                        Some(PainelVirtual::DualSense(p)) => p.soltar(),
+                        None => {}
+                    }
                     // Sem o controle, a captura do som não fica aberta.
                     self.parar_o_som();
                     self.desligar_o_medidor_pela_queda();
@@ -570,6 +596,7 @@ impl Trabalho {
             self.parar_vibracao_se_acabou(&mut controle);
             self.animar_luz(&mut controle);
             self.cuidar_do_som(&mut controle);
+            self.cuidar_do_virtual(&mut controle);
             match controle.ler(ESPERA_DA_LEITURA_MS) {
                 Ok(Some(Lido::Voz(pacote))) => self.ouvir(&pacote),
                 Ok(Some(Lido::Estado(entrada))) => {
@@ -582,6 +609,7 @@ impl Trabalho {
                             .com_microfone_no_mudo(mudo);
                         self.enviar(&mut controle, &saida);
                     }
+                    self.publicar_no_virtual(&entrada, controle.ultimo_estado());
                     self.receber(entrada);
                 }
                 Ok(None) => self.contar_taxa(),
@@ -599,6 +627,10 @@ impl Trabalho {
             Comando::Aplicar(desejado) => {
                 if self.desejado.medidor_de_voz && !desejado.medidor_de_voz {
                     self.quadros_para_desligar_o_microfone = QUADROS_PARA_DESLIGAR_O_MICROFONE;
+                }
+                if desejado.para_jogos != self.desejado.para_jogos {
+                    // Outra escolha: tenta de novo, mesmo depois de uma falha.
+                    self.falha_do_virtual = None;
                 }
                 if desejado.som_do_pc.ligado && !self.desejado.som_do_pc.ligado {
                     // Ligar a chave tenta na hora, mesmo logo depois de uma falha.
@@ -641,6 +673,94 @@ impl Trabalho {
             }
         }
         Seguir::Continuar
+    }
+
+    /// Mantém o controle virtual para os jogos: liga quando o ajuste pede,
+    /// troca quando ele muda, desliga quando volta a "Nenhum", publica a
+    /// situação e devolve ao controle real a vibração e os comandos dos
+    /// jogos. Só pelo Bluetooth: pelo cabo o Windows já mostra o controle.
+    fn cuidar_do_virtual(&mut self, controle: &mut Controle) {
+        let pedido = self.desejado.para_jogos;
+        let atual = self.controle_virtual.as_ref().map(Virtual::tipo);
+        if atual.is_some() && atual != Some(pedido) {
+            self.controle_virtual = None;
+            self.vibracao_do_jogo = (0, 0);
+        }
+        if pedido == ParaJogos::Nenhum {
+            self.falha_do_virtual = None;
+            self.publicar_o_virtual(SituacaoDoVirtual::Desligado);
+            return;
+        }
+        if self.controle_virtual.is_none() && self.falha_do_virtual != Some(pedido) {
+            if controle.transporte() != Transporte::Bluetooth {
+                self.falhar_o_virtual(pedido, "por enquanto, só com o controle pelo Bluetooth");
+                return;
+            }
+            let espelho = espelho_do_controle(controle);
+            match Virtual::ligar(pedido, espelho) {
+                Ok(v) => self.controle_virtual = Some(v),
+                Err(e) => {
+                    self.falhar_o_virtual(pedido, &e);
+                    return;
+                }
+            }
+        }
+        let Some(v) = self.controle_virtual.as_mut() else {
+            return;
+        };
+        let situacao = v.situacao();
+        if let SituacaoDoVirtual::Falhou(e) = &situacao {
+            let e = e.clone();
+            self.controle_virtual = None;
+            self.falhar_o_virtual(pedido, &e);
+            return;
+        }
+        let painel = v.painel().clone();
+        self.publicar_o_virtual(situacao);
+        match painel {
+            PainelVirtual::Xbox(p) => {
+                let pedida = p.vibracao();
+                if pedida != self.vibracao_do_jogo {
+                    self.vibracao_do_jogo = pedida;
+                    let saida =
+                        Saida::nova().com_vibracao(pedida.0, pedida.1, self.modo_de_vibracao);
+                    self.enviar(controle, &saida);
+                }
+            }
+            PainelVirtual::DualSense(p) => {
+                for relatorio in p.tirar_saidas() {
+                    if let Ok(comum) =
+                        <[u8; TAMANHO_COMUM]>::try_from(&relatorio[1..=TAMANHO_COMUM])
+                        && let Err(e) = controle.enviar_parte_comum(&comum)
+                    {
+                        self.publicar(|estado| estado.ultimo_erro = Some(e.to_string()));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Entrega o estado do controle real ao controle virtual.
+    fn publicar_no_virtual(&self, entrada: &Entrada, cru: &[u8]) {
+        match self.controle_virtual.as_ref().map(Virtual::painel) {
+            Some(PainelVirtual::Xbox(p)) => p.publicar(entrada),
+            Some(PainelVirtual::DualSense(p)) => p.publicar_bluetooth(cru),
+            None => {}
+        }
+    }
+
+    /// Não deu para ligar: mostra o motivo e não tenta de novo até o ajuste
+    /// mudar.
+    fn falhar_o_virtual(&mut self, pedido: ParaJogos, motivo: &str) {
+        self.falha_do_virtual = Some(pedido);
+        self.publicar_o_virtual(SituacaoDoVirtual::Falhou(motivo.to_owned()));
+    }
+
+    /// Mostra a situação do controle virtual à interface, se mudou.
+    fn publicar_o_virtual(&mut self, situacao: SituacaoDoVirtual) {
+        if travar(&self.estado).controle_para_jogos != situacao {
+            self.publicar(|estado| estado.controle_para_jogos = situacao);
+        }
     }
 
     /// O botão de mudo do controle: ao ser apertado, troca o mudo do
