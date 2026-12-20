@@ -16,8 +16,11 @@ hidapi = { version = "2.6.7", default-features = false, features = ["windows-nat
 [target.'cfg(target_os = "linux")'.dependencies]
 hidapi = { version = "2.6.7", default-features = false, features = ["linux-native"] }
 
+# No macOS o hidapi abre o controle só para si se ninguém disser o contrário,
+# e aí o sistema e os jogos deixam de vê-lo. Com `macos-shared-device` ele
+# abre sem tomar o controle dos outros (issue 54).
 [target.'cfg(target_os = "macos")'.dependencies]
-hidapi = { version = "2.6.7", default-features = false }
+hidapi = { version = "2.6.7", default-features = false, features = ["macos-shared-device"] }
 
 [lints]
 workspace = true
