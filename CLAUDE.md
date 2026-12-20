@@ -22,6 +22,7 @@ Cada decisão está na issue indicada. Não mude nenhuma sem perguntar.
 - **Windows:** driver de kernel com `windows-drivers-rs`, levando o núcleo dentro (#1, #5). O tipo de driver ainda está em aberto na #2.
 - **Bluetooth como cabo, no Windows (dono, 10/12/2026, #15):** os jogos veem um DualSense de cabo virtual, criado por USB/IP sobre o usbip-win2 (driver de terceiros, já assinado). O programa em modo usuário faz a ponte para o Bluetooth, e o HidHide esconde o controle real. Nesta parte não há driver nosso. O controle Xbox virtual segue em aberto na #2.
 - **Linux e macOS:** programa em modo usuário que fala HID com o controle, usando o mesmo núcleo (#5).
+- **Camadas do aplicativo (dono, 20/12/2026):** o código base é um só para Windows, Linux e macOS, e o que é de cada sistema fica na camada daquele sistema (`crates/app/src/sistema/`), não espalhado pelo código comum (#50). Separar o serviço, sempre ligado, da interface, que só existe com a janela aberta, está em aberto na #51.
 - **Distribuição:** para outras pessoas. No Windows exige conta no programa de hardware da Microsoft e certificado EV (#3).
 - **Teste do driver:** sempre numa VM, nunca na máquina principal (#2, #4). Vale também para os drivers de terceiros (usbip-win2 e HidHide).
 

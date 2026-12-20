@@ -27,6 +27,9 @@ const LACUNA: f64 = 0.5;
 /// Maior passo de tempo aceito entre duas leituras, em segundos. Acima
 /// disso (controle reconectado, janela parada), a leitura recomeça.
 const MAIOR_PASSO: f32 = 0.1;
+/// Giro, em graus por segundo, que já conta como o controle na mão. Parado
+/// na mesa, o giroscópio calibrado fica bem abaixo disso.
+const GIRO_DE_QUEM_PEGOU: f32 = 6.0;
 
 /// Uma leitura dos sensores, já calibrada.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -59,6 +62,12 @@ impl Leitura {
     pub fn forca(&self) -> f32 {
         let [x, y, z] = self.aceleracao;
         (x * x + y * y + z * z).sqrt()
+    }
+
+    /// O controle está sendo mexido: algum eixo gira a
+    /// [`GIRO_DE_QUEM_PEGOU`] ou mais.
+    pub fn em_movimento(&self) -> bool {
+        self.giro.iter().any(|g| g.abs() >= GIRO_DE_QUEM_PEGOU)
     }
 }
 

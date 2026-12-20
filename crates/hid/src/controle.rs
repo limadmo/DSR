@@ -264,9 +264,17 @@ impl Hid {
     /// O mesmo controle aparece duas vezes, uma em cada transporte, quando o
     /// cabo está ligado com o Bluetooth ativo. Se a atualização falhar, a
     /// lista fica a que o sistema conseguiu montar (pode vir vazia).
+    ///
+    /// Só os aparelhos da Sony entram na lista. Pedir a lista inteira faz o
+    /// sistema perguntar nome e número de série a cada teclado, mouse e fone
+    /// do computador: medido no Windows com 21 entradas HID, 123 ms de espera
+    /// por procura (uns 3 ms de CPU, o resto é cada aparelho respondendo),
+    /// contra 0,3 ms pedindo só a Sony (issue 47). Quem procura uma vez por
+    /// segundo não deve acordar todos os aparelhos do computador.
     pub fn procurar(&mut self) -> Vec<Encontrado> {
         // Falha aqui só quer dizer lista incompleta; quem chama tenta de novo.
-        let _ = self.api.refresh_devices();
+        let _ = self.api.reset_devices();
+        let _ = self.api.add_devices(ID_FABRICANTE, 0);
         selecionar(self.api.device_list().map(Descricao::de).collect())
     }
 

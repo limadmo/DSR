@@ -1,0 +1,30 @@
+//! Windows.
+//!
+//! Um arquivo por assunto: [`inicio`] (a chave `Run` do registro),
+//! [`som_do_pc`] (captura com o cpal e compressão com o Opus) e
+//! [`controle_virtual`] (usbip-win2 e HidHide).
+//!
+//! # O que falta neste sistema
+//!
+//! Nada: o Windows é o sistema de referência, e todos os recursos do
+//! aplicativo existem aqui.
+
+use eframe::wgpu::Backends;
+
+pub mod controle_virtual;
+pub mod inicio;
+pub mod som_do_pc;
+
+/// APIs de vídeo que bastam neste sistema: só o DirectX 12.
+///
+/// Medido com uma NVIDIA e uma AMD no mesmo computador, aplicativo parado na
+/// bandeja (issue 47): com o padrão do eframe, que abre também o Vulkan e o
+/// OpenGL, 41 threads, 254 acordadas por segundo e 270 MB em uso; só com o
+/// DirectX 12, 28 threads, 152 acordadas e 200 MB.
+pub const APIS_DE_VIDEO: Option<Backends> = Some(Backends::DX12);
+
+/// O som do PC vai ao alto-falante do controle.
+pub const TEM_SOM_DO_PC: bool = true;
+
+/// O medidor de voz do microfone do controle existe.
+pub const TEM_MEDIDOR_DE_VOZ: bool = true;

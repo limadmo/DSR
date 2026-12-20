@@ -604,7 +604,8 @@ fn gatilhos(k: &Pincel<'_>, cena: &Cena<'_>) {
         .map_or([0, 0], |e| [e.gatilho_esquerdo, e.gatilho_direito]);
     for (indice, (x0, nome)) in [(58.0, "L2"), (462.0, "R2")].into_iter().enumerate() {
         let curso = cursos.get(indice).copied().unwrap_or(0);
-        let fracao = k.ui.ctx().animate_value_with_time(
+        let fracao = desenho::animar_valor(
+            k.ui,
             k.id.with(("gatilho", indice)),
             f32::from(curso) / 255.0,
             0.06,
