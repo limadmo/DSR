@@ -887,7 +887,7 @@ impl AparelhoVirtual for DualSense {
             protocolo: 0x00,
         };
         Aparelho {
-            caminho: "/ps5-revenge/dualsense".to_owned(),
+            caminho: "/dsr/dualsense".to_owned(),
             busid: BUSID.to_owned(),
             barramento: 1,
             numero: 1,

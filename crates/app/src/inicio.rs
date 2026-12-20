@@ -5,11 +5,11 @@
 //! decisão do dono registrada na issue 19. Depois disso vale a chave da página
 //! Configurações, e quem guarda a escolha é o próprio sistema:
 //!
-//! - Windows: o valor `PS5-REVENGE` na chave `Run` do usuário, no registro. Se
+//! - Windows: o valor `DSR` na chave `Run` do usuário, no registro. Se
 //!   a pessoa desligar pelo Gerenciador de Tarefas, o Windows anota isso em
 //!   `StartupApproved` sem apagar o valor, e a chave do aplicativo mostra
 //!   desligado.
-//! - Linux: o arquivo `ps5-revenge.desktop` em `~/.config/autostart` (padrão
+//! - Linux: o arquivo `dsr.desktop` em `~/.config/autostart` (padrão
 //!   XDG, que GNOME, KDE e os outros seguem).
 //! - macOS: um LaunchAgent em `~/Library/LaunchAgents`.
 //!
@@ -22,7 +22,11 @@ use std::path::{Path, PathBuf};
 
 /// Nome da entrada no sistema.
 #[cfg_attr(not(windows), allow(dead_code))]
-const NOME: &str = "PS5-REVENGE";
+const NOME: &str = "DSR";
+/// Nome que o aplicativo teve até a issue 48. Só no Windows ele chegou a ser
+/// instalado com esse nome, então só lá há o que trazer dele.
+#[cfg(windows)]
+const NOME_ANTIGO: &str = "PS5-REVENGE";
 /// Arquivo que marca que o padrão "ligado" já foi aplicado uma vez.
 const MARCA: &str = "inicio-com-o-sistema";
 
@@ -62,6 +66,53 @@ pub fn escolher(ligar: bool) -> Result<(), String> {
     }
 }
 
+/// Traz para o nome novo o que ficou guardado com o nome antigo do aplicativo
+/// (issue 48): a pasta de configuração e a entrada de começar com o sistema.
+/// Sem nada do nome antigo, não faz nada. Tem de rodar antes de qualquer
+/// leitura da pasta de configuração.
+///
+/// # Errors
+///
+/// O sistema não deixou mover a pasta ou mexer na entrada.
+pub fn trazer_do_nome_antigo() -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let nova = pasta_de_configuracao()?;
+        let antiga = nova.with_file_name(NOME_ANTIGO);
+        let antigo = sistema::Lugar {
+            nome: NOME_ANTIGO,
+            ..sistema::Lugar::DO_USUARIO
+        };
+        trazer_com(&antiga, &nova, &antigo, &lugar()?, &programa()?)?;
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn trazer_com(
+    pasta_antiga: &Path,
+    pasta_nova: &Path,
+    antigo: &sistema::Lugar,
+    novo: &sistema::Lugar,
+    programa: &str,
+) -> Result<(), String> {
+    // A pasta só vem se a nova ainda não existe: depois da primeira abertura
+    // com o nome novo, vale o que estiver nela.
+    let pasta = if pasta_antiga.is_dir() && !pasta_nova.exists() {
+        fs::rename(pasta_antiga, pasta_nova)
+            .map_err(|e| format!("pasta de configuração do nome antigo: {e}"))
+    } else {
+        Ok(())
+    };
+    // A entrada antiga abriria o programa antigo. Se estava ligada, a nova
+    // fica ligada no lugar dela; se estava desligada, a escolha continua.
+    if sistema::ligado(antigo)? {
+        sistema::ligar(novo, programa)?;
+    }
+    sistema::desligar(antigo)?;
+    pasta
+}
+
 fn preparar_com(marca: &Path, lugar: &sistema::Lugar, programa: &str) -> Result<bool, String> {
     if !marca.exists() {
         sistema::ligar(lugar, programa)?;
@@ -99,12 +150,12 @@ fn caminho_do_ambiente(nome: &str) -> Option<PathBuf> {
 /// Pasta onde o aplicativo guarda o que é dele.
 pub(crate) fn pasta_de_configuracao() -> Result<PathBuf, String> {
     #[cfg(windows)]
-    let pasta = std::env::var_os("APPDATA").map(|p| PathBuf::from(p).join("PS5-REVENGE"));
+    let pasta = std::env::var_os("APPDATA").map(|p| PathBuf::from(p).join("DSR"));
     #[cfg(target_os = "macos")]
-    let pasta = caminho_do_ambiente("HOME")
-        .map(|casa| casa.join("Library/Application Support/PS5-REVENGE"));
+    let pasta =
+        caminho_do_ambiente("HOME").map(|casa| casa.join("Library/Application Support/DSR"));
     #[cfg(not(any(windows, target_os = "macos")))]
-    let pasta = caminho_de_configuracao_xdg().map(|p| p.join("ps5-revenge"));
+    let pasta = caminho_de_configuracao_xdg().map(|p| p.join("dsr"));
     pasta.ok_or_else(|| "não achei a pasta de configuração do usuário".to_owned())
 }
 
@@ -121,12 +172,12 @@ fn lugar() -> Result<sistema::Lugar, String> {
     let lugar = Some(sistema::Lugar::DO_USUARIO);
     #[cfg(target_os = "macos")]
     let lugar = caminho_do_ambiente("HOME").map(|casa| arquivo::Lugar {
-        arquivo: casa.join("Library/LaunchAgents/ps5-revenge.plist"),
+        arquivo: casa.join("Library/LaunchAgents/dsr.plist"),
         formato: arquivo::Formato::Plist,
     });
     #[cfg(not(any(windows, target_os = "macos")))]
     let lugar = caminho_de_configuracao_xdg().map(|pasta| arquivo::Lugar {
-        arquivo: pasta.join("autostart/ps5-revenge.desktop"),
+        arquivo: pasta.join("autostart/dsr.desktop"),
         formato: arquivo::Formato::Desktop,
     });
     lugar.ok_or_else(|| "não achei a pasta do usuário".to_owned())
@@ -307,7 +358,7 @@ fn texto_desktop(programa: &str) -> String {
     format!(
         "[Desktop Entry]\n\
          Type=Application\n\
-         Name=PS5-REVENGE\n\
+         Name=DSR\n\
          Comment=DualSense no PC\n\
          Exec={exec}\n\
          Terminal=false\n\
@@ -329,7 +380,7 @@ fn texto_plist(programa: &str) -> String {
          <plist version=\"1.0\">\n\
          <dict>\n\
          \t<key>Label</key>\n\
-         \t<string>ps5-revenge</string>\n\
+         \t<string>dsr</string>\n\
          \t<key>ProgramArguments</key>\n\
          \t<array>\n\
          \t\t<string>{caminho}</string>\n\
@@ -350,8 +401,8 @@ mod testes {
 
     impl Pasta {
         fn nova(nome: &str) -> Self {
-            let pasta = std::env::temp_dir()
-                .join(format!("ps5-revenge-teste-{nome}-{}", std::process::id()));
+            let pasta =
+                std::env::temp_dir().join(format!("dsr-teste-{nome}-{}", std::process::id()));
             let _ = fs::remove_dir_all(&pasta);
             fs::create_dir_all(&pasta).expect("pasta temporária");
             Self(pasta)
@@ -366,18 +417,16 @@ mod testes {
 
     #[test]
     fn o_desktop_poe_o_caminho_entre_aspas_e_escapa_o_que_precisa() {
-        let texto = texto_desktop("/home/a b/$x%/ps5-revenge");
+        let texto = texto_desktop("/home/a b/$x%/dsr");
         assert!(texto.starts_with("[Desktop Entry]\n"));
-        assert!(texto.contains("Exec=\"/home/a b/\\\\$x%%/ps5-revenge\"\n"));
+        assert!(texto.contains("Exec=\"/home/a b/\\\\$x%%/dsr\"\n"));
         assert!(texto_desktop(r"/a\b").contains(r#"Exec="/a\\\\b""#));
     }
 
     #[test]
     fn o_plist_leva_o_caminho_escapado_e_abre_ao_entrar() {
-        let texto = texto_plist("/Applications/A&B.app/Contents/MacOS/ps5-revenge");
-        assert!(
-            texto.contains("<string>/Applications/A&amp;B.app/Contents/MacOS/ps5-revenge</string>")
-        );
+        let texto = texto_plist("/Applications/A&B.app/Contents/MacOS/dsr");
+        assert!(texto.contains("<string>/Applications/A&amp;B.app/Contents/MacOS/dsr</string>"));
         assert!(texto.contains("<key>RunAtLoad</key>\n\t<true/>"));
     }
 
@@ -390,7 +439,7 @@ mod testes {
                 formato,
             };
             assert_eq!(arquivo::ligado(&lugar), Ok(false));
-            arquivo::ligar(&lugar, "/opt/ps5-revenge").expect("ligar");
+            arquivo::ligar(&lugar, "/opt/dsr").expect("ligar");
             assert_eq!(arquivo::ligado(&lugar), Ok(true));
             // Desligado pelo ambiente gráfico, sem apagar o arquivo.
             let desligado = match formato {
@@ -423,7 +472,7 @@ mod testes {
                 lugar: sistema::Lugar {
                     run,
                     aprovado,
-                    nome: "PS5-REVENGE",
+                    nome: "DSR",
                 },
             }
         }
@@ -448,19 +497,16 @@ mod testes {
     fn registro_liga_desliga_e_respeita_o_gerenciador_de_tarefas() {
         use windows_registry::{CURRENT_USER, Type};
         let chaves = ChavesDeTeste::novas(
-            r"Software\PS5-REVENGE-teste-registro",
-            r"Software\PS5-REVENGE-teste-registro\Run",
-            r"Software\PS5-REVENGE-teste-registro\StartupApproved",
+            r"Software\DSR-teste-registro",
+            r"Software\DSR-teste-registro\Run",
+            r"Software\DSR-teste-registro\StartupApproved",
         );
         let lugar = &chaves.lugar;
 
         assert_eq!(sistema::ligado(lugar), Ok(false));
-        sistema::ligar(lugar, r"C:\Program Files\PS5-REVENGE\ps5-revenge.exe").expect("ligar");
+        sistema::ligar(lugar, r"C:\Program Files\DSR\dsr.exe").expect("ligar");
         assert_eq!(sistema::ligado(lugar), Ok(true));
-        assert_eq!(
-            chaves.valor(),
-            r#""C:\Program Files\PS5-REVENGE\ps5-revenge.exe""#
-        );
+        assert_eq!(chaves.valor(), r#""C:\Program Files\DSR\dsr.exe""#);
 
         // Desligado pelo Gerenciador de Tarefas: primeiro byte ímpar.
         let aprovado = CURRENT_USER.create(lugar.aprovado).expect("chave");
@@ -471,7 +517,7 @@ mod testes {
             .expect("anotar");
         assert_eq!(sistema::ligado(lugar), Ok(false));
         // Ligar pelo aplicativo desfaz a anotação.
-        sistema::ligar(lugar, r"C:\outro\ps5-revenge.exe").expect("religar");
+        sistema::ligar(lugar, r"C:\outro\dsr.exe").expect("religar");
         assert_eq!(sistema::ligado(lugar), Ok(true));
 
         sistema::desligar(lugar).expect("desligar");
@@ -481,42 +527,75 @@ mod testes {
 
     #[cfg(windows)]
     #[test]
+    fn o_nome_antigo_entrega_a_pasta_e_a_entrada_ao_novo() {
+        let pasta = Pasta::nova("nome-antigo");
+        let (antiga, nova) = (pasta.0.join(NOME_ANTIGO), pasta.0.join(NOME));
+        fs::create_dir_all(&antiga).expect("pasta antiga");
+        fs::write(antiga.join("ajustes.txt"), "tema = Escuro\n").expect("ajustes");
+        let chaves = ChavesDeTeste::novas(
+            r"Software\DSR-teste-nome-antigo",
+            r"Software\DSR-teste-nome-antigo\Run",
+            r"Software\DSR-teste-nome-antigo\StartupApproved",
+        );
+        let novo = &chaves.lugar;
+        let antigo = &sistema::Lugar {
+            run: novo.run,
+            aprovado: novo.aprovado,
+            nome: NOME_ANTIGO,
+        };
+
+        // Ligado com o nome antigo: a pasta muda de nome, a entrada nova fica
+        // ligada e a antiga some.
+        sistema::ligar(antigo, r"C:\a\ps5-revenge.exe").expect("ligar o antigo");
+        trazer_com(&antiga, &nova, antigo, novo, r"C:\b\dsr.exe").expect("trazer");
+        assert!(!antiga.exists());
+        assert_eq!(
+            fs::read_to_string(nova.join("ajustes.txt")).expect("ajustes"),
+            "tema = Escuro\n"
+        );
+        assert_eq!(sistema::ligado(antigo), Ok(false));
+        assert_eq!(chaves.valor(), r#""C:\b\dsr.exe""#);
+
+        // Sem nada do nome antigo, nada muda.
+        trazer_com(&antiga, &nova, antigo, novo, r"C:\c\dsr.exe").expect("trazer de novo");
+        assert_eq!(chaves.valor(), r#""C:\b\dsr.exe""#);
+
+        // Desligado com o nome antigo: a entrada nova não é ligada. E a pasta
+        // nova, que já existe, não é trocada pela antiga.
+        sistema::desligar(novo).expect("desligar");
+        fs::create_dir_all(&antiga).expect("pasta antiga");
+        trazer_com(&antiga, &nova, antigo, novo, r"C:\b\dsr.exe").expect("trazer");
+        assert!(antiga.exists());
+        assert!(nova.join("ajustes.txt").exists());
+        assert_eq!(sistema::ligado(novo), Ok(false));
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn a_primeira_abertura_liga_e_as_outras_respeitam_a_escolha() {
         let pasta = Pasta::nova("marca");
         let marca = pasta.0.join("config").join(MARCA);
         let chaves = ChavesDeTeste::novas(
-            r"Software\PS5-REVENGE-teste-marca",
-            r"Software\PS5-REVENGE-teste-marca\Run",
-            r"Software\PS5-REVENGE-teste-marca\StartupApproved",
+            r"Software\DSR-teste-marca",
+            r"Software\DSR-teste-marca\Run",
+            r"Software\DSR-teste-marca\StartupApproved",
         );
         let lugar = &chaves.lugar;
 
         // Primeira vez: liga e deixa a marca.
-        assert_eq!(
-            preparar_com(&marca, lugar, r"C:\a\ps5-revenge.exe"),
-            Ok(true)
-        );
+        assert_eq!(preparar_com(&marca, lugar, r"C:\a\dsr.exe"), Ok(true));
         assert!(marca.exists());
         // A pessoa desligou: as próximas aberturas não religam.
         sistema::desligar(lugar).expect("desligar");
-        assert_eq!(
-            preparar_com(&marca, lugar, r"C:\a\ps5-revenge.exe"),
-            Ok(false)
-        );
+        assert_eq!(preparar_com(&marca, lugar, r"C:\a\dsr.exe"), Ok(false));
         assert_eq!(sistema::ligado(lugar), Ok(false));
         // Ligado, e o programa mudou de lugar: a entrada acompanha.
-        sistema::ligar(lugar, r"C:\a\ps5-revenge.exe").expect("ligar");
-        assert_eq!(
-            preparar_com(&marca, lugar, r"C:\b\ps5-revenge.exe"),
-            Ok(true)
-        );
-        assert_eq!(chaves.valor(), r#""C:\b\ps5-revenge.exe""#);
+        sistema::ligar(lugar, r"C:\a\dsr.exe").expect("ligar");
+        assert_eq!(preparar_com(&marca, lugar, r"C:\b\dsr.exe"), Ok(true));
+        assert_eq!(chaves.valor(), r#""C:\b\dsr.exe""#);
         // Sem a marca, volta a ser a primeira vez.
         fs::remove_file(&marca).expect("apagar a marca");
         sistema::desligar(lugar).expect("desligar");
-        assert_eq!(
-            preparar_com(&marca, lugar, r"C:\a\ps5-revenge.exe"),
-            Ok(true)
-        );
+        assert_eq!(preparar_com(&marca, lugar, r"C:\a\dsr.exe"), Ok(true));
     }
 }

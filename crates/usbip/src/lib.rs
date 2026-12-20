@@ -3,7 +3,7 @@
 //! O USB/IP leva um aparelho USB por uma conexão TCP: o cliente (no Windows,
 //! o usbip-win2) cria no sistema um aparelho USB que repassa cada
 //! transferência ao servidor, e o servidor responde como o aparelho
-//! responderia. O PS5-REVENGE usa isso para servir um DualSense de cabo
+//! responderia. O DSR usa isso para servir um DualSense de cabo
 //! virtual na própria máquina (issues 15 e 33).
 //!
 //! A conversa tem duas fases na mesma conexão:

@@ -217,7 +217,7 @@ mod testes {
 
     fn aparelho() -> Aparelho {
         Aparelho {
-            caminho: "/ps5-revenge/dualsense".to_owned(),
+            caminho: "/dsr/dualsense".to_owned(),
             busid: "1-1".to_owned(),
             barramento: 1,
             numero: 2,
@@ -275,8 +275,8 @@ mod testes {
         assert_eq!(saida.len(), 8 + TAMANHO_DO_APARELHO);
         assert_eq!(saida[..8], [0x01, 0x11, 0x00, 0x03, 0, 0, 0, 0]);
         let a = &saida[8..];
-        assert_eq!(&a[..22], b"/ps5-revenge/dualsense");
-        assert_eq!(a[22], 0);
+        assert_eq!(&a[..14], b"/dsr/dualsense");
+        assert_eq!(a[14], 0);
         assert_eq!(&a[256..259], b"1-1");
         assert_eq!(a[288..292], [0, 0, 0, 1]);
         assert_eq!(a[292..296], [0, 0, 0, 2]);
