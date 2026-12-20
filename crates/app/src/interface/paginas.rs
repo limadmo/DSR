@@ -863,7 +863,7 @@ impl Aplicativo {
     /// Pelo Bluetooth: a chave do medidor de voz, a barra com o nível e o
     /// aviso sobre a Steam. Diz se algo mudou.
     fn medidor_de_voz(&mut self, ui: &mut Ui, estado: &Estado, microfone_ligado: bool) -> bool {
-        if !cfg!(windows) {
+        if !crate::sistema::TEM_MEDIDOR_DE_VOZ {
             nota(ui, "O medidor de voz, por enquanto, só existe no Windows.");
             return false;
         }
@@ -918,7 +918,7 @@ impl Aplicativo {
     fn cartao_do_som_do_pc(&mut self, ui: &mut Ui, estado: &Estado) -> bool {
         let mut mudou = false;
         cartao(ui, "Som do PC no controle", |ui| {
-            if !cfg!(windows) {
+            if !crate::sistema::TEM_SOM_DO_PC {
                 ui.label("Por enquanto, só no Windows.");
                 return;
             }
