@@ -27,6 +27,13 @@ pub const TEM_SOM_DO_PC: bool = false;
 /// O medidor de voz ainda não existe neste sistema (issue 7).
 pub const TEM_MEDIDOR_DE_VOZ: bool = false;
 
+/// O laço de eventos do residente, que não tem janela, não precisa de nada
+/// de especial neste sistema: o ícone da bandeja roda numa thread própria.
+pub fn preparar_o_laco_do_residente<T: 'static>(
+    _laco: &mut winit::event_loop::EventLoopBuilder<T>,
+) {
+}
+
 /// Começar junto com o sistema, no Linux: o arquivo `dsr.desktop` em
 /// `~/.config/autostart` (padrão XDG, que GNOME, KDE e os outros seguem).
 pub mod inicio {

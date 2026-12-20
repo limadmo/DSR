@@ -186,6 +186,52 @@ impl Entrada {
             microfone_no_mudo: c[53] & 0x04 != 0,
         }
     }
+
+    /// Monta o relatório de entrada por USB que, lido por [`interpretar`],
+    /// devolve este mesmo estado. Serve para levar o estado de um programa a
+    /// outro sem inventar um segundo formato.
+    ///
+    /// O relatório só leva o que o estado guarda; o resto vai zerado. O
+    /// direcional vai junto com os botões, no mesmo byte em que veio. O
+    /// transporte e o [`Entrada::contador_do_bluetooth`] não cabem no
+    /// relatório por USB: quem precisa deles leva à parte.
+    #[must_use]
+    pub fn relatorio_usb(&self) -> [u8; TAMANHO_USB] {
+        // Cada posição é a mesma de `do_corpo`, com o índice constante: quem
+        // confere o limite é o compilador.
+        let mut c = [0u8; TAMANHO_CORPO];
+        c[0] = self.analogico_esquerdo.x;
+        c[1] = self.analogico_esquerdo.y;
+        c[2] = self.analogico_direito.x;
+        c[3] = self.analogico_direito.y;
+        c[4] = self.gatilho_esquerdo;
+        c[5] = self.gatilho_direito;
+        c[6] = self.sequencia;
+        [c[7], c[8], c[9]] = self.botoes.bits;
+        let [giro_x, giro_y, giro_z] = self.giroscopio.map(i16::to_le_bytes);
+        [c[15], c[16]] = giro_x;
+        [c[17], c[18]] = giro_y;
+        [c[19], c[20]] = giro_z;
+        let [aceleracao_x, aceleracao_y, aceleracao_z] = self.acelerometro.map(i16::to_le_bytes);
+        [c[21], c[22]] = aceleracao_x;
+        [c[23], c[24]] = aceleracao_y;
+        [c[25], c[26]] = aceleracao_z;
+        [c[27], c[28], c[29], c[30]] = self.marca_de_tempo_dos_sensores.to_le_bytes();
+        let [primeiro, segundo] = self.toques;
+        [c[32], c[33], c[34], c[35]] = primeiro.para_bytes();
+        [c[36], c[37], c[38], c[39]] = segundo.para_bytes();
+        c[52] = self.bateria.para_status();
+        c[53] = u8::from(self.fone_conectado)
+            | u8::from(self.microfone_conectado) << 1
+            | u8::from(self.microfone_no_mudo) << 2;
+
+        let mut r = [0u8; TAMANHO_USB];
+        r[0] = ID_USB;
+        for (destino, origem) in r.iter_mut().skip(1).zip(c) {
+            *destino = origem;
+        }
+        r
+    }
 }
 
 /// Posição de um analógico. O centro fica perto de 128 em cada eixo.
@@ -316,6 +362,17 @@ impl Toque {
             y: ((b[3] as u16) << 4) | (b[2] as u16 >> 4),
         }
     }
+
+    /// O inverso de [`Toque::dos_bytes`].
+    const fn para_bytes(self) -> [u8; 4] {
+        let levantado = if self.ativo { 0 } else { 0x80 };
+        [
+            levantado | (self.id & 0x7F),
+            (self.x & 0xFF) as u8,
+            ((self.x >> 8) & 0x0F) as u8 | (((self.y & 0x0F) as u8) << 4),
+            ((self.y >> 4) & 0xFF) as u8,
+        ]
+    }
 }
 
 /// Bateria do controle.
@@ -371,6 +428,23 @@ impl Bateria {
                 percentual: 0,
                 estado: EstadoDaBateria::Desconhecido,
             },
+        }
+    }
+
+    /// O inverso de [`Bateria::do_status`]: o byte que, lido, dá esta bateria.
+    const fn para_status(self) -> u8 {
+        // O controle informa a carga em passos de 10, do nível 0 ao 10.
+        let nivel = if self.percentual >= 100 {
+            10
+        } else {
+            self.percentual.saturating_sub(5) / 10
+        };
+        match self.estado {
+            EstadoDaBateria::Descarregando => nivel,
+            EstadoDaBateria::Carregando => 0x10 | nivel,
+            EstadoDaBateria::Cheia => 0x20 | nivel,
+            EstadoDaBateria::ForaDaFaixa => 0xA0,
+            EstadoDaBateria::Desconhecido => 0xF0,
         }
     }
 }
@@ -539,6 +613,42 @@ mod testes {
             interpretar(&[ID_BLUETOOTH; 20]),
             Err(ErroEntrada::RelatorioDesconhecido)
         );
+    }
+
+    #[test]
+    fn o_relatorio_montado_do_estado_volta_ao_mesmo_estado() {
+        let do_usb = interpretar(&quadro_usb()).unwrap();
+        assert_eq!(interpretar(&do_usb.relatorio_usb()), Ok(do_usb));
+        // O que veio pelo Bluetooth volta igual, menos o que é do envelope.
+        let do_bluetooth = interpretar(&quadro_bluetooth()).unwrap();
+        let de_volta = interpretar(&do_bluetooth.relatorio_usb()).unwrap();
+        assert_eq!(
+            Entrada {
+                transporte: Transporte::Bluetooth,
+                contador_do_bluetooth: do_bluetooth.contador_do_bluetooth,
+                ..de_volta
+            },
+            do_bluetooth
+        );
+    }
+
+    #[test]
+    fn todo_byte_de_botoes_toques_e_bateria_volta_igual() {
+        // Cada byte que o estado guarda em pedaços, com todos os valores.
+        for valor in 0..=u8::MAX {
+            let mut quadro = quadro_usb();
+            // Botões (com o direcional), os dois toques, a bateria e as chaves.
+            for posicao in (7..10).chain(32..40).chain(52..54) {
+                quadro[1 + posicao] = valor.wrapping_mul(31).wrapping_add(posicao as u8);
+            }
+            quadro[1 + 52] = valor;
+            let lido = interpretar(&quadro).unwrap();
+            assert_eq!(
+                interpretar(&lido.relatorio_usb()),
+                Ok(lido),
+                "valor {valor}"
+            );
+        }
     }
 
     #[test]

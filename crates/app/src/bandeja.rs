@@ -1,16 +1,16 @@
 //! Ícone na bandeja do sistema: área de notificação no Windows, barra de
 //! menus no macOS e StatusNotifierItem (por D-Bus) no Linux.
 //!
-//! O aplicativo começa só com o ícone. Um clique nele abre a janela; fechar a
-//! janela a esconde de novo e o serviço do controle segue rodando. "Sair", no
-//! menu do ícone, é o que encerra de vez.
+//! O ícone é do residente ([`crate::residente`]), que começa só com ele. Um
+//! clique abre a janela; fechar a janela encerra só o processo da interface,
+//! e o serviço do controle segue rodando. "Sair", no menu do ícone, é o que
+//! encerra de vez.
 //!
 //! O ícone é desenhado por código, com o contorno do controle visto de cima:
 //! casca clara, miolo escuro e touchpad azul quando há controle conectado, e
 //! tudo cinza quando não há.
 
 use std::sync::Arc;
-use std::sync::mpsc::Sender;
 
 use eframe::egui::{self, Pos2};
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
@@ -18,7 +18,7 @@ use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, 
 
 use crate::dualsense;
 
-/// O que pediram à janela, pela bandeja ou por outra cópia do aplicativo.
+/// O que pediram ao aplicativo, pela bandeja ou por outra cópia dele.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pedido {
     /// Mostrar a janela.
@@ -62,14 +62,14 @@ pub struct Bandeja {
 
 impl Bandeja {
     /// Põe o ícone na bandeja. Cada clique e cada item do menu vira um
-    /// [`Pedido`] em `pedidos`, e a interface é acordada para atendê-lo, mesmo
-    /// com a janela escondida.
+    /// [`Pedido`], que vai para `entregar`. Quem chama precisa estar com o
+    /// laço de eventos do sistema rodando nesta thread.
     ///
     /// # Errors
     ///
     /// O sistema não aceitou o ícone, por exemplo num ambiente gráfico sem
     /// bandeja.
-    pub fn nova(ctx: &egui::Context, pedidos: Sender<Pedido>) -> Result<Self, String> {
+    pub fn nova(entregar: impl Fn(Pedido) + Clone + Send + Sync + 'static) -> Result<Self, String> {
         let abrir = MenuItem::new("Abrir o DSR", true, None);
         let sair = MenuItem::new("Sair", true, None);
         let menu = Menu::new();
@@ -77,14 +77,6 @@ impl Bandeja {
             .map_err(|e| format!("menu da bandeja: {e}"))?;
 
         let (id_abrir, id_sair) = (abrir.id().clone(), sair.id().clone());
-        let entregar = {
-            let ctx = ctx.clone();
-            move |pedido: Pedido| {
-                // A interface pode já ter encerrado; nesse caso não há a quem avisar.
-                let _ = pedidos.send(pedido);
-                ctx.request_repaint();
-            }
-        };
         let entregar_do_menu = entregar.clone();
         MenuEvent::set_event_handler(Some(Arc::new(move |evento: MenuEvent| {
             if evento.id == id_abrir {

@@ -21,6 +21,8 @@
 //!   [`crate::controle_virtual`]).
 //! - [`TEM_SOM_DO_PC`] e [`TEM_MEDIDOR_DE_VOZ`]: se a interface mostra esses
 //!   recursos.
+//! - [`preparar_o_laco_do_residente`]: o que o laço de eventos do processo
+//!   sem janela precisa em cada sistema (usado em [`crate::residente`]).
 //!
 //! Os arquivos:
 //!
@@ -49,7 +51,8 @@ use macos as deste;
 use windows as deste;
 
 pub use deste::{
-    APIS_DE_VIDEO, TEM_MEDIDOR_DE_VOZ, TEM_SOM_DO_PC, controle_virtual, inicio, som_do_pc,
+    APIS_DE_VIDEO, TEM_MEDIDOR_DE_VOZ, TEM_SOM_DO_PC, controle_virtual, inicio,
+    preparar_o_laco_do_residente, som_do_pc,
 };
 
 /// O que os testes de mais de um sistema usam.

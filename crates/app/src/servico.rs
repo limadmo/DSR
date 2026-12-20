@@ -2,8 +2,10 @@
 //! lê o estado, aplica os pedidos da interface, anima a barra de luz e faz o
 //! touchpad virar mouse.
 //!
-//! A interface nunca fala com o aparelho. Ela lê o [`Estado`] mais recente e
-//! manda [`Comando`]s. O serviço guarda o que foi pedido em [`Desejado`] e
+//! A interface nunca fala com o aparelho, nem com este serviço. Quem fala com
+//! ele é o residente ([`crate::residente`]): lê o [`Estado`] mais recente,
+//! manda [`Comando`]s e leva as duas coisas à interface pelo canal
+//! ([`crate::canal`]). O serviço guarda o que foi pedido em [`Desejado`] e
 //! reenvia tudo quando o controle reconecta, para a luz e os gatilhos
 //! voltarem como estavam.
 //!
@@ -111,8 +113,16 @@ pub struct Aparelho {
     pub imaginario: bool,
 }
 
+/// Nome, na tela, de por onde o controle está ligado.
+pub const fn nome_do_transporte(transporte: Transporte) -> &'static str {
+    match transporte {
+        Transporte::Usb => "USB",
+        Transporte::Bluetooth => "Bluetooth",
+    }
+}
+
 /// Retrato do serviço, para a interface mostrar.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Estado {
     /// Situação da conexão.
     pub conexao: Conexao,
@@ -331,6 +341,18 @@ pub enum Comando {
     Encerrar,
 }
 
+/// Por onde outra thread lê o estado do serviço, sem passar por quem é o
+/// dono dele.
+#[derive(Clone)]
+pub struct Vigia(Arc<Mutex<Estado>>);
+
+impl Vigia {
+    /// Cópia do estado mais recente.
+    pub fn estado(&self) -> Estado {
+        travar(&self.0).clone()
+    }
+}
+
 /// O serviço em execução. Ao ser descartado, encerra a thread.
 pub struct Servico {
     comandos: Sender<Comando>,
@@ -382,6 +404,11 @@ impl Servico {
     /// Cópia do estado mais recente.
     pub fn estado(&self) -> Estado {
         travar(&self.estado).clone()
+    }
+
+    /// Por onde outra thread lê o estado.
+    pub fn vigia(&self) -> Vigia {
+        Vigia(Arc::clone(&self.estado))
     }
 
     /// Para o serviço e espera a thread terminar.

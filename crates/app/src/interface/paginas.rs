@@ -8,19 +8,18 @@ use ds_nucleo::Transporte;
 use ds_nucleo::saida::{Cor, SaidaDeAudio};
 use ds_nucleo::toque::{SENSIBILIDADE_MAXIMA, SENSIBILIDADE_MINIMA};
 
-use super::gatilhos::TipoDeEfeito;
-use super::{
-    Aplicativo, Pagina, QUADRO_DA_ANIMACAO, nome_do_estado_da_bateria, nome_do_transporte,
-};
+use super::{Aplicativo, Pagina, QUADRO_DA_ANIMACAO, nome_do_estado_da_bateria};
+use crate::canal::ParaOResidente;
 use crate::controle_virtual::{self, ParaJogos, Situacao as SituacaoDoVirtual};
 use crate::desenho::{self, Cena, cartao, etiqueta, nota};
 use crate::dualsense::COR_DO_MUDO;
+use crate::gatilhos::TipoDeEfeito;
 use crate::icones::Icone;
 use crate::inicio;
 use crate::luz::EfeitoDeLuz;
 use crate::preferencias;
 use crate::sensores::Leitura;
-use crate::servico::{Comando, Conexao, Desejado, Estado, SituacaoDoSom};
+use crate::servico::{Conexao, Desejado, Estado, SituacaoDoSom, nome_do_transporte};
 use crate::som_do_pc::{self, VOLUME_MAXIMO};
 use crate::tema::{self, Tema};
 
@@ -217,7 +216,7 @@ impl Aplicativo {
                         .clicked()
                     {
                         self.lado_da_vibracao = lado;
-                        self.servico.enviar(Comando::Vibrar {
+                        self.ligacao.enviar(ParaOResidente::Vibrar {
                             esquerdo,
                             direito,
                             duracao: DURACAO_DO_TESTE,
@@ -684,7 +683,7 @@ impl Aplicativo {
                     )
                     .clicked()
                 {
-                    self.servico.enviar(Comando::ZerarSensores);
+                    self.ligacao.enviar(ParaOResidente::ZerarSensores);
                 }
             },
         );
@@ -1097,7 +1096,7 @@ impl Aplicativo {
         });
         ui.add_space(12.0);
         cartao(ui, "Bandeja", |ui| {
-            if self.bandeja.is_none() {
+            if self.aviso_da_bandeja.is_some() {
                 ui.label(
                     "A bandeja não abriu neste sistema: a janela fica sempre à vista e fechar \
                      encerra o aplicativo.",
@@ -1148,7 +1147,7 @@ impl Aplicativo {
                     ui,
                     &format!(
                         "Arquivo: {}",
-                        pasta.join(super::guardados::ARQUIVO).display()
+                        pasta.join(crate::guardados::ARQUIVO).display()
                     ),
                 );
             }
