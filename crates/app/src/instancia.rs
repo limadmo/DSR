@@ -20,7 +20,7 @@ use crate::bandeja::Pedido;
 /// Porta em que a primeira cópia escuta.
 const PORTA: u16 = 38_451;
 /// Primeira linha que a primeira cópia manda a quem chega.
-const SAUDACAO: &str = "PS5-REVENGE 1";
+const SAUDACAO: &str = "DSR 1";
 /// Quanto esperar pela outra cópia antes de desistir.
 const ESPERA: Duration = Duration::from_millis(400);
 

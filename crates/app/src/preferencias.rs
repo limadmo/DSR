@@ -64,7 +64,7 @@ mod testes {
     #[test]
     fn a_marca_liga_desliga_e_repetir_nao_e_erro() {
         let pasta = PastaDeTeste(
-            std::env::temp_dir().join(format!("ps5-revenge-teste-marca-{}", std::process::id())),
+            std::env::temp_dir().join(format!("dsr-teste-marca-{}", std::process::id())),
         );
         let arquivo = pasta.0.join(FECHAR_ENCERRA);
         // A pasta ainda não existe: marcar cria.

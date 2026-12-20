@@ -406,7 +406,7 @@ mod sistema {
         let escuta = TcpListener::bind((Ipv4Addr::LOCALHOST, PORTA_PADRAO))
             .map_err(|e| format!("a porta {PORTA_PADRAO} do USB/IP está ocupada: {e}"))?;
         thread::Builder::new()
-            .name("ps5-revenge usb/ip".to_owned())
+            .name("dsr usb/ip".to_owned())
             .spawn(move || {
                 let continuar = || !parar.load(Ordering::Relaxed);
                 let _ = servidor::servir(&escuta, &mut aparelho, continuar);
@@ -445,7 +445,7 @@ mod sistema {
             let (porta_da_linha, escondidos_da_linha) =
                 (Arc::clone(&porta), Arc::clone(&escondidos));
             thread::Builder::new()
-                .name("ps5-revenge anexar".to_owned())
+                .name("dsr anexar".to_owned())
                 .spawn(move || {
                     let feito = anexar(busid, &porta_da_linha)
                         .and_then(|()| esconder(&escondidos_da_linha));
@@ -620,7 +620,7 @@ mod testes {
     #[test]
     fn o_que_esconder_vai_e_volta_do_arquivo() {
         let e = Escondidos {
-            aplicativo: Some("C:\\ps5-revenge.exe".to_owned()),
+            aplicativo: Some("C:\\dsr.exe".to_owned()),
             dispositivos: vec!["HID\\A".to_owned(), "BTHENUM\\B".to_owned()],
         };
         assert_eq!(Escondidos::de_texto(&e.para_texto()), e);

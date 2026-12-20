@@ -70,7 +70,7 @@ impl Bandeja {
     /// O sistema não aceitou o ícone, por exemplo num ambiente gráfico sem
     /// bandeja.
     pub fn nova(ctx: &egui::Context, pedidos: Sender<Pedido>) -> Result<Self, String> {
-        let abrir = MenuItem::new("Abrir o PS5-REVENGE", true, None);
+        let abrir = MenuItem::new("Abrir o DSR", true, None);
         let sair = MenuItem::new("Sair", true, None);
         let menu = Menu::new();
         menu.append_items(&[&abrir, &PredefinedMenuItem::separator(), &sair])
@@ -114,7 +114,7 @@ impl Bandeja {
             .with_menu(Box::new(menu))
             // O botão esquerdo abre a janela; o menu fica no direito.
             .with_menu_on_left_click(false)
-            .with_tooltip("PS5-REVENGE")
+            .with_tooltip("DSR")
             .with_icon(icone(false)?)
             .build()
             .map_err(|e| format!("ícone da bandeja: {e}"))?;
@@ -122,7 +122,7 @@ impl Bandeja {
             icone,
             _itens: [abrir, sair],
             conectado: Some(false),
-            dica: "PS5-REVENGE".to_owned(),
+            dica: "DSR".to_owned(),
         })
     }
 

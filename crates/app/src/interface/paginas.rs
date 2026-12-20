@@ -1188,6 +1188,6 @@ impl Aplicativo {
             );
         });
         ui.add_space(12.0);
-        nota(ui, &format!("PS5-REVENGE {}", env!("CARGO_PKG_VERSION")));
+        nota(ui, &format!("DSR {}", env!("CARGO_PKG_VERSION")));
     }
 }
