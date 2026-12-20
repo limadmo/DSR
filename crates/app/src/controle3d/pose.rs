@@ -475,6 +475,34 @@ const CENTRO_DO_CONTROLE: V3 = v3(0.0, -10.0, 0.0);
 const MARGEM: f32 = 0.9;
 /// Curso do gatilho que já conta como uso.
 const GATILHO_EM_USO: f32 = 0.25;
+/// Maior intervalo entre dois quadros que ainda move a câmera, em segundos.
+/// Depois de uma pausa maior (janela em segundo plano, sem quadros), o
+/// primeiro quadro não anda e a câmera retoma de onde estava, sem salto.
+const MAIOR_QUADRO: f64 = 0.25;
+/// Distância ao alvo, em radianos, abaixo da qual a câmera já chegou: ela
+/// pula o que falta e para. Numa vista de 500 pontos isso é menos de um
+/// ponto na borda do controle.
+const CHEGADA: f32 = 0.003;
+
+/// O que a câmera pede do próximo quadro, depois de [`Camera::atualizar`].
+///
+/// A câmera só custa quadros enquanto anda. Parada, a janela não se
+/// redesenha por causa dela (issue 47): não há balanço de enfeite no
+/// descanso.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Ritmo {
+    /// Indo para um foco, voltando ao descanso ou sendo girada à mão: o
+    /// quadro seguinte importa.
+    Vivo,
+    /// Chegou e nada se move, mas tem hora marcada para sair: voltar ao
+    /// descanso, trocar de foco ou largar o giro feito à mão.
+    Espera {
+        /// Segundos até a câmera precisar de um quadro.
+        em: f64,
+    },
+    /// Chegou e fica onde está até o controle mudar.
+    Parada,
+}
 
 /// Câmera que segue a tecla em uso e volta ao descanso.
 #[derive(Debug, Clone)]
@@ -549,14 +577,18 @@ impl Camera {
 
     /// Avança a câmera até o instante `agora` (segundos). `arrasto` é quanto
     /// a pessoa arrastou o mouse sobre o controle neste quadro, em pontos.
-    pub fn atualizar(&mut self, agora: f64, entrada: Option<&Entrada>, arrasto: [f32; 2]) {
+    /// Devolve o que a câmera pede do próximo quadro.
+    pub fn atualizar(&mut self, agora: f64, entrada: Option<&Entrada>, arrasto: [f32; 2]) -> Ritmo {
         let dt = self
             .ultimo_quadro
-            .map_or(0.0, |antes| (agora - antes).clamp(0.0, 0.25) as f32);
+            .map(|antes| agora - antes)
+            .filter(|passo| (0.0..=MAIOR_QUADRO).contains(passo))
+            .map_or(0.0, |passo| passo as f32);
         self.ultimo_quadro = Some(agora);
 
         let bits = entrada.map_or(0, sinais);
-        let novos = bits & !self.anteriores;
+        let anteriores = self.anteriores;
+        let novos = bits & !anteriores;
         self.anteriores = bits;
         let do_foco = |foco: Foco| {
             Peca::TODAS
@@ -585,8 +617,12 @@ impl Camera {
             }
             self.pendente = None;
         }
+        let em_uso = self.foco != Foco::Descanso && bits & do_foco(self.foco) != 0;
         if self.foco != Foco::Descanso {
-            if bits & do_foco(self.foco) != 0 {
+            // A tecla apertada no quadro anterior valeu até agora: com a
+            // câmera parada não há quadros no meio, e o tempo até o descanso
+            // conta a partir de quando ela foi solta.
+            if em_uso || anteriores & do_foco(self.foco) != 0 {
                 self.ultimo_uso = agora;
             } else if agora - self.ultimo_uso > ESPERA_PARA_DESCANSAR {
                 self.foco = Foco::Descanso;
@@ -598,23 +634,47 @@ impl Camera {
             self.giro_a_mao_ate = agora + ESPERA_DO_GIRO_A_MAO;
             self.pose.guinada -= arrasto[0] * 0.008;
             self.pose.arfagem = (self.pose.arfagem + arrasto[1] * 0.008).clamp(0.05, 1.45);
-            return;
+            return Ritmo::Vivo;
         }
         if agora < self.giro_a_mao_ate {
-            return;
+            // Girada à mão, a câmera fica onde a pessoa a deixou.
+            return Ritmo::Espera {
+                em: self.giro_a_mao_ate - agora,
+            };
         }
 
-        let mut alvo = self.foco.pose();
-        if self.foco == Foco::Descanso {
-            alvo.guinada += 0.13 * (agora * 0.45).sin() as f32;
-            alvo.arfagem += 0.04 * (agora * 0.31).sin() as f32;
-        }
+        let alvo = self.foco.pose();
         let k = 1.0 - (-dt * RAPIDEZ).exp();
         self.pose.guinada += diferenca_de_angulo(self.pose.guinada, alvo.guinada) * k;
         self.pose.guinada = diferenca_de_angulo(0.0, self.pose.guinada);
         self.pose.arfagem += (alvo.arfagem - self.pose.arfagem) * k;
         self.pose.alvo = self.pose.alvo.lerp(alvo.alvo, k);
         self.pose.aproximacao += (alvo.aproximacao - self.pose.aproximacao) * k;
+
+        let falta = diferenca_de_angulo(self.pose.guinada, alvo.guinada)
+            .abs()
+            .max((alvo.arfagem - self.pose.arfagem).abs())
+            .max((alvo.aproximacao - self.pose.aproximacao).abs())
+            .max((alvo.alvo - self.pose.alvo).length() / DISTANCIA);
+        if falta > CHEGADA {
+            return Ritmo::Vivo;
+        }
+        // Chegou: pula o que falta, para a pose final ser sempre a mesma.
+        self.pose = alvo;
+        self.pose.guinada = diferenca_de_angulo(0.0, alvo.guinada);
+
+        // Parada, a câmera só precisa de um quadro na hora de sair daqui: a
+        // troca de foco que esperava a permanência mínima, ou a volta ao
+        // descanso depois que a tecla do foco foi solta.
+        let troca = self.pendente.map(|_| self.desde + PERMANENCIA_MINIMA);
+        let descanso = (self.foco != Foco::Descanso && !em_uso)
+            .then_some(self.ultimo_uso + ESPERA_PARA_DESCANSAR);
+        match troca.into_iter().chain(descanso).reduce(f64::min) {
+            Some(quando) => Ritmo::Espera {
+                em: (quando - agora).max(0.0),
+            },
+            None => Ritmo::Parada,
+        }
     }
 
     /// Vista e projeção para uma tela com este `aspecto` (largura / altura),
@@ -726,6 +786,140 @@ mod testes {
         let pose = camera.pose();
         assert!(pose.guinada > 2.2, "{}", pose.guinada);
         assert!(pose.arfagem < 0.6, "{}", pose.arfagem);
+    }
+
+    /// As duas poses são a mesma, a menos do arredondamento do ângulo.
+    fn mesma_pose(a: Pose, b: Pose) -> bool {
+        diferenca_de_angulo(a.guinada, b.guinada).abs() < 1e-5
+            && (a.arfagem - b.arfagem).abs() < 1e-5
+            && (a.aproximacao - b.aproximacao).abs() < 1e-5
+            && (a.alvo - b.alvo).length() < 1e-3
+    }
+
+    #[test]
+    fn no_descanso_a_camera_fica_parada() {
+        let mut camera = Camera::default();
+        // Sem tecla nenhuma, a câmera nasce no descanso e não pede quadro.
+        let mut t = 0.0;
+        while t < 30.0 {
+            let ritmo = camera.atualizar(t, Some(&solto()), [0.0; 2]);
+            assert_eq!(ritmo, Ritmo::Parada, "em {t}");
+            t += 0.05;
+        }
+        assert!(mesma_pose(camera.pose(), Foco::Descanso.pose()));
+    }
+
+    #[test]
+    fn com_a_tecla_segura_a_camera_chega_e_para() {
+        let mut camera = Camera::default();
+        camera.atualizar(0.0, Some(&solto()), [0.0; 2]);
+        // Triângulo apertado: a câmera vai para a direita e cada quadro conta.
+        assert_eq!(
+            camera.atualizar(0.02, Some(&entrada_com(0, 7)), [0.0; 2]),
+            Ritmo::Vivo
+        );
+        // Segurando a tecla, ela chega e para: nada mais se move na tela.
+        let mut t = 0.04;
+        let mut ritmo = Ritmo::Vivo;
+        while t < 6.0 {
+            ritmo = camera.atualizar(t, Some(&entrada_com(0, 7)), [0.0; 2]);
+            t += 0.02;
+        }
+        assert_eq!(camera.foco(), Foco::Direita);
+        assert_eq!(ritmo, Ritmo::Parada);
+        assert!(mesma_pose(camera.pose(), Foco::Direita.pose()));
+    }
+
+    #[test]
+    fn solta_a_tecla_a_camera_marca_a_hora_de_voltar_e_volta() {
+        let mut camera = Camera::default();
+        camera.atualizar(0.0, Some(&solto()), [0.0; 2]);
+        let mut t = 0.02;
+        while t < 6.0 {
+            camera.atualizar(t, Some(&entrada_com(0, 7)), [0.0; 2]);
+            t += 0.02;
+        }
+        // Um minuto com a tecla apertada, sem quadro nenhum, e então ela é
+        // solta: a espera conta de agora, não do último quadro desenhado.
+        let solta = t + 60.0;
+        let ritmo = camera.atualizar(solta, Some(&solto()), [0.0; 2]);
+        assert_eq!(camera.foco(), Foco::Direita);
+        let Ritmo::Espera { em } = ritmo else {
+            panic!("esperava hora marcada, veio {ritmo:?}");
+        };
+        assert!((em - ESPERA_PARA_DESCANSAR).abs() < 1e-9, "{em}");
+        // Na hora marcada ela volta ao descanso andando e, chegando, para.
+        let mut t = solta + em + 0.02;
+        assert_eq!(camera.atualizar(t, Some(&solto()), [0.0; 2]), Ritmo::Vivo);
+        assert_eq!(camera.foco(), Foco::Descanso);
+        let mut ritmo = Ritmo::Vivo;
+        while t < solta + em + 6.0 {
+            t += 0.02;
+            ritmo = camera.atualizar(t, Some(&solto()), [0.0; 2]);
+        }
+        assert_eq!(ritmo, Ritmo::Parada);
+        assert!(mesma_pose(camera.pose(), Foco::Descanso.pose()));
+    }
+
+    #[test]
+    fn a_troca_de_foco_que_espera_tem_hora_marcada() {
+        let mut camera = Camera::default();
+        camera.atualizar(0.0, Some(&solto()), [0.0; 2]);
+        // Triângulo e, logo depois, L1: a troca espera a permanência mínima.
+        camera.atualizar(0.1, Some(&entrada_com(0, 7)), [0.0; 2]);
+        camera.atualizar(0.3, Some(&entrada_com(1, 0)), [0.0; 2]);
+        assert_eq!(camera.foco(), Foco::Direita);
+        // Enquanto anda, cada quadro conta; chegando, a hora é a da troca.
+        let mut t = 0.3;
+        let mut ritmo = Ritmo::Vivo;
+        while ritmo == Ritmo::Vivo && t < 0.85 {
+            t += 0.01;
+            ritmo = camera.atualizar(t, Some(&entrada_com(1, 0)), [0.0; 2]);
+        }
+        if let Ritmo::Espera { em } = ritmo {
+            assert!((t + em - (0.1 + PERMANENCIA_MINIMA)).abs() < 1e-9, "{em}");
+        }
+        // Passada a permanência, a câmera troca sem precisar de outra tecla.
+        camera.atualizar(
+            0.1 + PERMANENCIA_MINIMA + 0.02,
+            Some(&entrada_com(1, 0)),
+            [0.0; 2],
+        );
+        assert_eq!(camera.foco(), Foco::CostasEsquerda);
+    }
+
+    #[test]
+    fn depois_de_uma_pausa_a_camera_retoma_sem_salto() {
+        let mut camera = Camera::default();
+        camera.atualizar(0.0, Some(&solto()), [0.0; 2]);
+        // A caminho do triângulo.
+        let mut t = 0.02;
+        while t < 0.2 {
+            camera.atualizar(t, Some(&entrada_com(0, 7)), [0.0; 2]);
+            t += 0.02;
+        }
+        let antes = camera.pose();
+        assert!(!mesma_pose(antes, Foco::Direita.pose()));
+        // Dez segundos sem quadro nenhum: o primeiro quadro não anda, e pede
+        // o seguinte para seguir viagem.
+        let ritmo = camera.atualizar(t + 10.0, Some(&entrada_com(0, 7)), [0.0; 2]);
+        assert!(mesma_pose(camera.pose(), antes));
+        assert_eq!(ritmo, Ritmo::Vivo);
+    }
+
+    #[test]
+    fn girada_a_mao_a_camera_marca_a_hora_de_largar() {
+        let mut camera = Camera::default();
+        camera.atualizar(0.0, None, [0.0; 2]);
+        assert_eq!(camera.atualizar(0.02, None, [-100.0, 0.0]), Ritmo::Vivo);
+        let ritmo = camera.atualizar(1.0, None, [0.0; 2]);
+        let Ritmo::Espera { em } = ritmo else {
+            panic!("esperava hora marcada, veio {ritmo:?}");
+        };
+        assert!(
+            (1.0 + em - (0.02 + ESPERA_DO_GIRO_A_MAO)).abs() < 1e-9,
+            "{em}"
+        );
     }
 
     #[test]

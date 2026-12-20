@@ -6,6 +6,7 @@ use eframe::egui::{
     Sense, Stroke, StrokeKind, Ui, Vec2, lerp, pos2, vec2,
 };
 use std::collections::VecDeque;
+use std::time::Duration;
 
 use ds_nucleo::entrada::{ALTURA_DO_TOUCHPAD, Entrada, LARGURA_DO_TOUCHPAD};
 
@@ -302,6 +303,76 @@ pub fn lados_ou_empilhados<R>(
     retorno
 }
 
+/// Intervalo entre quadros do que se move sozinho, com a janela em foco.
+const QUADRO_EM_FOCO: Duration = Duration::from_millis(33);
+/// Intervalo entre quadros do que anda ao vivo, com a janela em segundo
+/// plano. Atrás de um jogo em tela cheia a janela não aparece, e o sistema
+/// não avisa disso: em segundo plano nada passa de 10 quadros por segundo.
+pub const QUADRO_EM_SEGUNDO_PLANO: Duration = Duration::from_millis(100);
+/// Intervalo entre quadros da bolinha que respira.
+const QUADRO_DA_BOLINHA: Duration = Duration::from_millis(66);
+
+/// Pede o próximo quadro de uma animação que é só enfeite: o balanço do 3D,
+/// a bolinha que respira, o girador de espera.
+///
+/// Só com a janela em foco. Em segundo plano o enfeite para, e a janela
+/// aberta atrás das outras não gasta nada com ele (issue 47). Quando a janela
+/// volta ao foco, o sistema pede um quadro e a animação recomeça sozinha.
+pub fn animar_enfeite(ctx: &egui::Context, intervalo: Duration) {
+    if ctx.input(|i| i.focused) {
+        ctx.request_repaint_after(intervalo);
+    }
+}
+
+/// Pede o próximo quadro do que segue o controle em uso (teclas, analógicos,
+/// a câmera do 3D, os sensores com o controle na mão): cada quadro da tela
+/// com a janela em foco e 10 por segundo em segundo plano.
+pub fn animar_ao_vivo(ctx: &egui::Context) {
+    if ctx.input(|i| i.focused) {
+        ctx.request_repaint();
+    } else {
+        ctx.request_repaint_after(QUADRO_EM_SEGUNDO_PLANO);
+    }
+}
+
+/// Pede o próximo quadro de um medidor ao vivo (sensores, voz, luz animada):
+/// 30 por segundo com a janela em foco e 10 em segundo plano.
+pub fn animar_medidor(ctx: &egui::Context) {
+    let intervalo = if ctx.input(|i| i.focused) {
+        QUADRO_EM_FOCO
+    } else {
+        QUADRO_EM_SEGUNDO_PLANO
+    };
+    ctx.request_repaint_after(intervalo);
+}
+
+/// Girador de espera, com o desenho do `Spinner` do egui. O do egui pede um
+/// quadro a cada volta da tela enquanto aparece; este é enfeite, e segue
+/// [`animar_enfeite`].
+pub fn girador(ui: &mut Ui) {
+    let lado = ui.spacing().interact_size.y;
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(lado), Sense::hover());
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    animar_enfeite(ui.ctx(), QUADRO_EM_FOCO);
+    let raio = lado * 0.5 - 2.0;
+    let pontos = (raio.round() as u32).clamp(8, 128);
+    let tempo = ui.input(|i| i.time);
+    let inicio = tempo * std::f64::consts::TAU;
+    let fim = inicio + 240f64.to_radians() * tempo.sin();
+    let linha: Vec<Pos2> = (0..pontos)
+        .map(|i| {
+            let angulo = lerp(inicio..=fim, f64::from(i) / f64::from(pontos));
+            let (seno, cosseno) = angulo.sin_cos();
+            rect.center() + raio * vec2(cosseno as f32, seno as f32)
+        })
+        .collect();
+    let cor = ui.visuals().strong_text_color();
+    ui.painter()
+        .add(egui::Shape::line(linha, egui::Stroke::new(3.0, cor)));
+}
+
 /// Texto de apoio, em cor fraca.
 pub fn nota(ui: &mut Ui, texto: &str) {
     let cor = tema::paleta(ui).texto_fraco;
@@ -378,8 +449,7 @@ pub fn ponto(ui: &mut Ui, cor: Color32, pulsar: bool) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
     let intensidade = if pulsar {
         let tempo = ui.input(|i| i.time) as f32;
-        ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(40));
+        animar_enfeite(ui.ctx(), QUADRO_DA_BOLINHA);
         0.25 + 0.35 * (0.5 + 0.5 * (tempo * 3.0).sin())
     } else {
         0.35
@@ -661,9 +731,31 @@ pub struct Cena<'a> {
 }
 
 /// Animação de uma tecla: 0 parada, 1 apertada.
+///
+/// A transição suave é do egui, que pede um quadro a cada volta da tela
+/// enquanto ela dura. Com a janela em segundo plano não há transição: a
+/// tecla vai direto ao estado final, e quem marca o ritmo é
+/// [`animar_ao_vivo`] (issue 47).
 pub(crate) fn animar(ui: &Ui, id: Id, apertado: bool) -> f32 {
-    ui.ctx()
-        .animate_bool_with_time(id, apertado, ANIMACAO_DA_TECLA)
+    animar_em(ui, id, apertado, ANIMACAO_DA_TECLA)
+}
+
+/// [`animar`] com a duração da transição escolhida, em segundos.
+pub(crate) fn animar_em(ui: &Ui, id: Id, apertado: bool, tempo: f32) -> f32 {
+    // Com tempo zero o egui vai direto ao valor final e não pede quadro.
+    let tempo = if ui.input(|i| i.focused) { tempo } else { 0.0 };
+    ui.ctx().animate_bool_with_time(id, apertado, tempo)
+}
+
+/// Animação de um valor que segue o controle (curso de gatilho, escala de
+/// gráfico): anda até `alvo` em `tempo` segundos. Como em [`animar`], em
+/// segundo plano não há transição.
+pub(crate) fn animar_valor(ui: &Ui, id: Id, alvo: f32, tempo: f32) -> f32 {
+    if ui.input(|i| i.focused) {
+        ui.ctx().animate_value_with_time(id, alvo, tempo)
+    } else {
+        alvo
+    }
 }
 
 /// O controle inteiro, desenhado como um DualSense. As teclas acendem quando
@@ -850,7 +942,8 @@ pub fn grafico(
         .iter()
         .flat_map(|(_, v)| v.iter().map(|x| x.abs()))
         .fold(escala_minima, f32::max);
-    let escala = ui.ctx().animate_value_with_time(
+    let escala = animar_valor(
+        ui,
         ui.make_persistent_id(("escala_do_grafico", unidade)),
         escala_redonda(maior),
         0.3,

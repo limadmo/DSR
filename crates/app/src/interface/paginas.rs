@@ -57,7 +57,7 @@ fn conectado(ui: &mut Ui, estado: &Estado) -> bool {
         Conexao::Procurando => {
             cartao(ui, "", |ui| {
                 ui.horizontal(|ui| {
-                    ui.spinner();
+                    desenho::girador(ui);
                     ui.label(RichText::new("Procurando o DualSense…").strong().size(17.0));
                 });
                 nota(
@@ -543,7 +543,8 @@ impl Aplicativo {
                 escolha.corrigir();
                 if let Some(curso) = cursos.and_then(|c| c.get(indice).copied()) {
                     ui.add_space(4.0);
-                    let fracao = ui.ctx().animate_value_with_time(
+                    let fracao = desenho::animar_valor(
+                        ui,
                         egui::Id::unique(("curso-do-gatilho", indice)),
                         f32::from(curso) / 255.0,
                         0.06,
@@ -698,6 +699,13 @@ impl Aplicativo {
         let agora = ui.input(|i| i.time);
         self.historico_dos_sensores
             .guardar(agora, movimento.leitura, JANELA_DO_GRAFICO);
+        // O gráfico e a inclinação andam sozinhos: o serviço não avisa a cada
+        // leitura dos sensores. Com o controle sendo mexido, cada quadro conta.
+        if movimento.leitura.em_movimento() {
+            desenho::animar_ao_vivo(ui.ctx());
+        } else {
+            desenho::animar_medidor(ui.ctx());
+        }
         let p = tema::paleta(ui);
 
         // O controle em 3D inclina junto com o de verdade.
@@ -895,6 +903,8 @@ impl Aplicativo {
         }
         if self.desejado.medidor_de_voz {
             ui.add_space(6.0);
+            // O serviço não avisa a cada pacote de voz: a barra anda sozinha.
+            desenho::animar_medidor(ui.ctx());
             barra_de_voz(ui, estado.voz);
             if !microfone_ligado {
                 nota(ui, "O microfone está no mudo: a barra fica parada.");

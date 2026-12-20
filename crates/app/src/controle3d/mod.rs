@@ -6,6 +6,9 @@
 //! desenha tudo com luz de estúdio ([`gpu`]). Arrastar com o mouse gira o
 //! controle à mão.
 //!
+//! A vista só pede o quadro seguinte enquanto a câmera está indo a algum
+//! lugar ([`pose::Ritmo`]). Parada, ela não custa quadro nenhum (issue 47).
+//!
 //! Sem placa de vídeo (renderizador sem `wgpu`) e enquanto o modelo não fica
 //! pronto, aparece o desenho 2D.
 
@@ -17,6 +20,7 @@ mod pose;
 mod vetor;
 
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use eframe::egui::{self, Color32, CursorIcon, Rgba, Sense, Ui, vec2};
 use eframe::egui_wgpu;
@@ -29,7 +33,7 @@ use crate::tema;
 
 use campo::em_mm;
 use modelo::{Detalhe, Modelo};
-use pose::{Camera, CoresDasPecas, EstadoDasPecas, Peca};
+use pose::{Camera, CoresDasPecas, EstadoDasPecas, Peca, Ritmo};
 use vetor::{M4, v3};
 
 /// Tempo para uma tecla acender e afundar, em segundos.
@@ -39,6 +43,18 @@ const CHAO: f32 = -45.0;
 /// Altura do eixo em que o controle balança no teste de vibração de um
 /// lado só: o meio do corpo.
 const CENTRO_DO_TREMOR: f32 = -10.0;
+/// Folga somada à hora marcada pela câmera, em segundos: o quadro sai logo
+/// depois da hora, e não um instante antes.
+const FOLGA_DA_ESPERA: f64 = 0.02;
+/// Maior espera aceita da câmera, em segundos.
+const MAIOR_ESPERA: f64 = 60.0;
+
+/// Daqui a quanto tempo pedir o quadro que a câmera marcou para `em`
+/// segundos. Valor estranho (negativo, infinito) vira uma espera válida.
+fn espera_da_camera(em: f64) -> Duration {
+    let segundos = if em.is_finite() { em } else { 0.0 };
+    Duration::from_secs_f64(segundos.clamp(0.0, MAIOR_ESPERA) + FOLGA_DA_ESPERA)
+}
 
 /// A vista 3D do controle, com a câmera que dura entre quadros.
 pub struct Vista {
@@ -103,8 +119,11 @@ impl Vista {
         };
         let agora = ui.input(|i| i.time);
         let teclas = cena.entrada.filter(|_| cena.seguir_teclas);
-        self.camera.atualizar(agora, teclas, arrasto);
-        ui.ctx().request_repaint();
+        match self.camera.atualizar(agora, teclas, arrasto) {
+            Ritmo::Vivo => desenho::animar_ao_vivo(ui.ctx()),
+            Ritmo::Espera { em } => ui.ctx().request_repaint_after(espera_da_camera(em)),
+            Ritmo::Parada => {}
+        }
 
         let p = tema::paleta(ui);
         let estado = estado_das_pecas(ui, resposta.id, cena);
@@ -165,7 +184,8 @@ fn estado_das_pecas(ui: &Ui, id: egui::Id, cena: &Cena<'_>) -> EstadoDasPecas {
     };
     let mut apertos = [0.0; 18];
     for (indice, peca) in Peca::TODAS.iter().enumerate() {
-        apertos[indice] = ui.ctx().animate_bool_with_time(
+        apertos[indice] = desenho::animar_em(
+            ui,
             id.with(("tecla3d", indice)),
             peca.apertada(e),
             ANIMACAO_DA_TECLA,
@@ -311,6 +331,17 @@ fn bytes_do_quadro(
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn a_espera_da_camera_e_sempre_uma_duracao_valida() {
+        assert_eq!(espera_da_camera(1.8).as_millis(), 1820);
+        // Hora que já passou, ou valor estranho: o quadro sai logo.
+        for em in [0.0, -3.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(espera_da_camera(em).as_millis(), 20, "{em}");
+        }
+        // Espera enorme não estoura a duração.
+        assert_eq!(espera_da_camera(1e300).as_millis(), 60_020);
+    }
 
     #[test]
     fn os_cantos_do_touchpad_caem_nos_cantos_do_desenho() {

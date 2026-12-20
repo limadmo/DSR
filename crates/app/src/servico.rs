@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use ds_hid::{Controle, Hid, Leitura as Lido};
 use ds_nucleo::Transporte;
 use ds_nucleo::calibracao::Calibracao;
-use ds_nucleo::entrada::{self, Entrada};
+use ds_nucleo::entrada::{self, Analogico, Entrada};
 use ds_nucleo::gatilho::EfeitoGatilho;
 use ds_nucleo::microfone::BYTES_DO_PACOTE;
 use ds_nucleo::saida::{Cor, ModoDeVibracao, Saida, SaidaDeAudio, TAMANHO_COMUM};
@@ -46,6 +46,22 @@ const ESPERA_DA_LEITURA_MS: i32 = 4;
 const INTERVALO_DA_DEMONSTRACAO: Duration = Duration::from_millis(4);
 /// Menor intervalo entre dois pedidos de redesenho à interface.
 const INTERVALO_DO_REDESENHO: Duration = Duration::from_millis(33);
+/// Com o controle parado, de quanto em quanto tempo o serviço acorda para ler
+/// de uma vez os relatórios que o sistema juntou. Curto o bastante para a
+/// fila do sistema (64 relatórios) não encher: com o relógio comum do
+/// Windows a espera real chega a 31 ms, e nesse tempo chegam uns 25.
+const PAUSA_DO_CONTROLE_PARADO: Duration = Duration::from_millis(20);
+/// Relatórios lidos de uma vez, no máximo, com o controle parado.
+const RELATORIOS_POR_LOTE: usize = 96;
+/// Depois do último uso (tecla, toque ou movimento), por quanto tempo o
+/// controle ainda conta como em uso e cada relatório é lido na hora.
+const CONTROLE_EM_USO: Duration = Duration::from_secs(2);
+/// Quanto um analógico precisa andar para contar como mudança. Parado, ele
+/// às vezes treme entre dois valores vizinhos.
+const FOLGA_DO_ANALOGICO: u8 = 2;
+/// Maior passo do relógio dos sensores aceito entre dois relatórios, em
+/// microssegundos. Acima disso vale o relógio do computador.
+const MAIOR_PASSO_DO_RELOGIO_US: u64 = 1_000_000;
 /// Janela da contagem de relatórios por segundo.
 const JANELA_DA_TAXA: Duration = Duration::from_secs(1);
 /// Intervalo entre quadros da luz animada (25 por segundo).
@@ -141,6 +157,46 @@ impl Default for Estado {
             controle_para_jogos: SituacaoDoVirtual::Desligado,
         }
     }
+}
+
+/// O que mudou no [`Estado`], do que menos importa ao que mais importa. A
+/// interface usa para decidir se vale acordar.
+///
+/// O controle manda centenas de relatórios por segundo, e quase todos só
+/// trazem o ruído dos sensores. Esses não avisam ninguém: o estado fica em
+/// dia, e as páginas que mostram os sensores e a voz ao vivo se redesenham
+/// no ritmo delas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Mudanca {
+    /// O que o desenho do controle mostra: teclas, analógicos, gatilhos e
+    /// toques.
+    Teclas,
+    /// O que vale até com a janela escondida: conexão, bateria, mudo, fone,
+    /// avisos e a situação do som e do controle virtual.
+    Situacao,
+}
+
+/// As teclas, os analógicos, os gatilhos ou os toques mudaram de `antes`
+/// para `agora`? Um analógico só conta quando anda [`FOLGA_DO_ANALOGICO`].
+pub fn teclas_mudaram(antes: &Entrada, agora: &Entrada) -> bool {
+    let andou = |a: Analogico, b: Analogico| {
+        a.x.abs_diff(b.x) >= FOLGA_DO_ANALOGICO || a.y.abs_diff(b.y) >= FOLGA_DO_ANALOGICO
+    };
+    antes.botoes != agora.botoes
+        || antes.direcional != agora.direcional
+        || antes.gatilho_esquerdo != agora.gatilho_esquerdo
+        || antes.gatilho_direito != agora.gatilho_direito
+        || antes.toques != agora.toques
+        || andou(antes.analogico_esquerdo, agora.analogico_esquerdo)
+        || andou(antes.analogico_direito, agora.analogico_direito)
+}
+
+/// A bateria, o fone ou o mudo mudaram de `antes` para `agora`?
+fn situacao_mudou(antes: &Entrada, agora: &Entrada) -> bool {
+    antes.bateria != agora.bateria
+        || antes.fone_conectado != agora.fone_conectado
+        || antes.microfone_conectado != agora.microfone_conectado
+        || antes.microfone_no_mudo != agora.microfone_no_mudo
 }
 
 /// Áudio pedido pela interface para o controle ligado pelo cabo, onde ele é
@@ -283,8 +339,10 @@ pub struct Servico {
 }
 
 impl Servico {
-    /// Começa o serviço. `avisar` é chamado (no máximo umas 30 vezes por
-    /// segundo) quando o estado muda, para a interface se redesenhar. Com
+    /// Começa o serviço. `avisar` é chamado quando o estado muda, com o tipo
+    /// da mudança, para a interface se redesenhar se o que mudou aparece na
+    /// tela. As teclas avisam no máximo umas 30 vezes por segundo; os
+    /// sensores e a voz, que mudam a cada relatório, não avisam. Com
     /// `demonstracao`, usa o controle imaginário em vez do HID.
     ///
     /// # Errors
@@ -293,7 +351,7 @@ impl Servico {
     pub fn iniciar(
         desejado: Desejado,
         demonstracao: bool,
-        avisar: impl Fn() + Send + 'static,
+        avisar: impl Fn(Mudanca) + Send + 'static,
     ) -> std::io::Result<Self> {
         let (comandos, recebidos) = mpsc::channel();
         let estado = Arc::new(Mutex::new(Estado::default()));
@@ -356,8 +414,20 @@ enum Seguir {
 /// Estado interno da thread do serviço.
 struct Trabalho {
     estado: Arc<Mutex<Estado>>,
-    avisar: Box<dyn Fn() + Send>,
+    avisar: Box<dyn Fn(Mudanca) + Send>,
     ultimo_aviso: Instant,
+    /// Aviso que espera o intervalo mínimo entre dois redesenhos.
+    aviso_pendente: Option<Mudanca>,
+    /// O estado do último aviso de teclas ou de situação. A comparação é com
+    /// ele, e não com o relatório anterior, para o analógico que treme entre
+    /// dois valores não contar e o que anda devagar contar.
+    avisada: Option<Entrada>,
+    /// Quando o controle foi usado pela última vez: tecla, toque ou movimento.
+    ultimo_uso: Instant,
+    /// Relógio dos sensores no relatório anterior.
+    marca_anterior: Option<u32>,
+    /// Instante do último relatório, em microssegundos. Nunca volta.
+    instante: u64,
     desejado: Desejado,
     mouse: Mouse,
     mouse_ligado: bool,
@@ -375,8 +445,8 @@ struct Trabalho {
     /// Calibração dos sensores do controle aberto.
     calibracao: Option<Calibracao>,
     inclinacao: Inclinacao,
-    /// Quando chegou a leitura anterior.
-    ultima_leitura: Option<Instant>,
+    /// Instante da leitura anterior dos sensores, em microssegundos.
+    instante_da_leitura: Option<u64>,
     /// O botão de mudo estava apertado na leitura anterior.
     mudo_apertado: bool,
     /// O som do PC indo para o controle, enquanto a chave está ligada.
@@ -401,12 +471,21 @@ struct Trabalho {
 }
 
 impl Trabalho {
-    fn novo(desejado: Desejado, estado: Arc<Mutex<Estado>>, avisar: Box<dyn Fn() + Send>) -> Self {
+    fn novo(
+        desejado: Desejado,
+        estado: Arc<Mutex<Estado>>,
+        avisar: Box<dyn Fn(Mudanca) + Send>,
+    ) -> Self {
         let agora = Instant::now();
         Self {
             estado,
             avisar,
             ultimo_aviso: agora,
+            aviso_pendente: None,
+            avisada: None,
+            ultimo_uso: agora,
+            marca_anterior: None,
+            instante: 0,
             desejado,
             mouse: Mouse::novo(Ajustes::PADRAO),
             mouse_ligado: false,
@@ -422,7 +501,7 @@ impl Trabalho {
             ultima_cor_enviada: None,
             calibracao: None,
             inclinacao: Inclinacao::default(),
-            ultima_leitura: None,
+            instante_da_leitura: None,
             mudo_apertado: false,
             som: None,
             proxima_abertura_do_som: agora,
@@ -453,12 +532,7 @@ impl Trabalho {
             }
         };
         loop {
-            self.publicar(|estado| {
-                estado.conexao = Conexao::Procurando;
-                estado.entrada = None;
-                estado.movimento = None;
-                estado.relatorios_por_segundo = 0;
-            });
+            self.publicar_a_procura();
             let encontrados = hid.procurar();
             let aberto = encontrados.first().map(|encontrado| hid.abrir(encontrado));
             let pausa = match aberto {
@@ -479,7 +553,11 @@ impl Trabalho {
                     PAUSA_DEPOIS_DA_QUEDA
                 }
                 Some(Err(e)) => {
-                    self.publicar(|estado| estado.ultimo_erro = Some(e.to_string()));
+                    // A mesma falha a cada segundo não acorda a interface.
+                    let erro = Some(e.to_string());
+                    if travar(&self.estado).ultimo_erro != erro {
+                        self.publicar(|estado| estado.ultimo_erro = erro);
+                    }
                     INTERVALO_DA_PROCURA
                 }
                 None => INTERVALO_DA_PROCURA,
@@ -526,6 +604,7 @@ impl Trabalho {
                 }
                 Err(RecvTimeoutError::Disconnected) => return,
             }
+            self.avisar_o_pendente();
         }
     }
 
@@ -576,9 +655,29 @@ impl Trabalho {
             return Seguir::Continuar;
         }
         self.ultima_cor_enviada = Some(cor);
-        self.inicio_da_janela = Instant::now();
+        let agora = Instant::now();
+        self.inicio_da_janela = agora;
         self.relatorios_na_janela = 0;
+        // Controle novo: começa lendo cada relatório na hora.
+        self.ultimo_uso = agora;
         loop {
+            // Com o controle parado, o serviço dorme um pouco em vez de
+            // acordar a cada relatório. Um pedido da interface acorda na hora.
+            let em_lotes = self.pode_ler_em_lotes();
+            if em_lotes {
+                match recebidos.recv_timeout(PAUSA_DO_CONTROLE_PARADO) {
+                    Ok(comando) => {
+                        if let Seguir::Parar = self.atender(comando, Some(&mut controle)) {
+                            return Seguir::Parar;
+                        }
+                    }
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => {
+                        self.despedir(Some(&mut controle));
+                        return Seguir::Parar;
+                    }
+                }
+            }
             loop {
                 match recebidos.try_recv() {
                     Ok(comando) => {
@@ -597,28 +696,88 @@ impl Trabalho {
             self.animar_luz(&mut controle);
             self.cuidar_do_som(&mut controle);
             self.cuidar_do_virtual(&mut controle);
-            match controle.ler(ESPERA_DA_LEITURA_MS) {
-                Ok(Some(Lido::Voz(pacote))) => self.ouvir(&pacote),
-                Ok(Some(Lido::Estado(entrada))) => {
-                    // A calibração pode chegar depois, numa nova tentativa.
-                    self.calibracao = controle.calibracao().copied();
-                    if self.trocar_o_mudo_se_apertou(entrada.botoes.mudo()) {
-                        let mudo = self.desejado.microfone_no_mudo;
-                        let saida = Saida::nova()
-                            .com_led_do_mudo(mudo)
-                            .com_microfone_no_mudo(mudo);
-                        self.enviar(&mut controle, &saida);
+            let (leituras, espera_ms) = if em_lotes {
+                (RELATORIOS_POR_LOTE, 0)
+            } else {
+                (1, ESPERA_DA_LEITURA_MS)
+            };
+            for _ in 0..leituras {
+                match self.ler(&mut controle, espera_ms) {
+                    Ok(true) => {}
+                    Ok(false) => break,
+                    Err(e) => {
+                        self.soltar_mouse();
+                        self.publicar(|estado| estado.ultimo_erro = Some(e.to_string()));
+                        return Seguir::Continuar;
                     }
-                    self.publicar_no_virtual(&entrada, controle.ultimo_estado());
-                    self.receber(entrada);
-                }
-                Ok(None) => self.contar_taxa(),
-                Err(e) => {
-                    self.soltar_mouse();
-                    self.publicar(|estado| estado.ultimo_erro = Some(e.to_string()));
-                    return Seguir::Continuar;
                 }
             }
+            self.contar_taxa();
+            self.avisar_o_pendente();
+        }
+    }
+
+    /// Lê um relatório, esperando até `espera_ms`, e faz o que ele pede. Diz
+    /// se chegou algo que serviu; `false` é fila vazia ou relatório
+    /// descartado.
+    fn ler(&mut self, controle: &mut Controle, espera_ms: i32) -> Result<bool, ds_hid::Erro> {
+        match controle.ler(espera_ms)? {
+            Some(Lido::Voz(pacote)) => self.ouvir(&pacote),
+            Some(Lido::Estado(entrada)) => {
+                // A calibração pode chegar depois, numa nova tentativa.
+                self.calibracao = controle.calibracao().copied();
+                if self.trocar_o_mudo_se_apertou(entrada.botoes.mudo()) {
+                    let mudo = self.desejado.microfone_no_mudo;
+                    let saida = Saida::nova()
+                        .com_led_do_mudo(mudo)
+                        .com_microfone_no_mudo(mudo);
+                    self.enviar(controle, &saida);
+                }
+                self.publicar_no_virtual(&entrada, controle.ultimo_estado());
+                self.receber(entrada);
+            }
+            None => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    /// Dá para ler os relatórios em lotes? Só com o controle parado e sem
+    /// nada que precise de cada relatório na hora em que chega: jogo com o
+    /// controle virtual, som, medidor de voz, vibração de teste e luz
+    /// animada.
+    ///
+    /// Em lotes nenhum relatório se perde: o sistema guarda os que chegam e o
+    /// serviço lê todos, em ordem, a cada [`PAUSA_DO_CONTROLE_PARADO`]. O que
+    /// muda é que o primeiro toque depois de um tempo parado é visto com esse
+    /// atraso, no máximo. Dali em diante, e por [`CONTROLE_EM_USO`] depois do
+    /// último uso, cada relatório volta a ser lido na hora.
+    fn pode_ler_em_lotes(&self) -> bool {
+        self.ultimo_uso.elapsed() >= CONTROLE_EM_USO
+            && self.controle_virtual.is_none()
+            && self.som.is_none()
+            && !self.desejado.medidor_de_voz
+            && self.quadros_para_desligar_o_microfone == 0
+            && self.fim_da_vibracao.is_none()
+            && !self.desejado.luz.efeito.animado()
+    }
+
+    /// Sem controle: mostra a procura. Só publica quando isso é novidade,
+    /// para a procura de cada segundo não acordar a interface.
+    fn publicar_a_procura(&mut self) {
+        let novidade = {
+            let estado = travar(&self.estado);
+            estado.conexao != Conexao::Procurando
+                || estado.entrada.is_some()
+                || estado.movimento.is_some()
+                || estado.relatorios_por_segundo != 0
+        };
+        if novidade {
+            self.publicar(|estado| {
+                estado.conexao = Conexao::Procurando;
+                estado.entrada = None;
+                estado.movimento = None;
+                estado.relatorios_por_segundo = 0;
+            });
         }
     }
 
@@ -866,8 +1025,8 @@ impl Trabalho {
         self.ultima_voz = Some(Instant::now());
         let nivel = pico.max(self.nivel_da_voz * QUEDA_DO_MEDIDOR);
         self.nivel_da_voz = nivel;
+        // A página do áudio mostra o medidor no ritmo dela.
         travar(&self.estado).voz = Some(nivel);
-        self.avisar_com_limite();
     }
 
     /// Sem pacotes de voz há um tempo, o medidor mostra que a voz não chega.
@@ -1013,8 +1172,8 @@ impl Trabalho {
     fn receber(&mut self, entrada: Entrada) {
         self.relatorios_na_janela = self.relatorios_na_janela.saturating_add(1);
         self.bateria = entrada.bateria.percentual.min(100);
+        let instante = self.instante_do_relatorio(entrada.marca_de_tempo_dos_sensores);
         if self.mouse_ligado && self.mouse_permitido {
-            let instante = u64::try_from(self.inicio.elapsed().as_micros()).unwrap_or(u64::MAX);
             let eventos = self
                 .mouse
                 .processar(entrada.toques, entrada.botoes.touchpad(), instante);
@@ -1031,26 +1190,68 @@ impl Trabalho {
             entrada.acelerometro,
             self.calibracao.as_ref(),
         );
-        let agora = Instant::now();
-        let passo = self
-            .ultima_leitura
-            .map_or(f32::INFINITY, |antes| (agora - antes).as_secs_f32());
-        self.ultima_leitura = Some(agora);
+        let passo = self.instante_da_leitura.map_or(f32::INFINITY, |antes| {
+            Duration::from_micros(instante.saturating_sub(antes)).as_secs_f32()
+        });
+        self.instante_da_leitura = Some(instante);
         self.inclinacao.atualizar(&leitura, passo);
         let movimento = self.inclinacao.movimento(&leitura);
         let mut estado = travar(&self.estado);
         estado.entrada = Some(entrada);
         estado.movimento = Some(movimento);
         drop(estado);
-        self.contar_taxa();
-        self.avisar_com_limite();
+
+        // Só os sensores mudaram: ninguém é avisado.
+        let mudanca = match &self.avisada {
+            None => Some(Mudanca::Situacao),
+            Some(antes) if situacao_mudou(antes, &entrada) => Some(Mudanca::Situacao),
+            Some(antes) if teclas_mudaram(antes, &entrada) => Some(Mudanca::Teclas),
+            Some(_) => None,
+        };
+        if mudanca == Some(Mudanca::Teclas) || leitura.em_movimento() {
+            self.ultimo_uso = Instant::now();
+        }
+        if let Some(mudanca) = mudanca {
+            self.avisada = Some(entrada);
+            self.notar(mudanca);
+        }
+    }
+
+    /// O instante de um relatório, em microssegundos, para o mouse e para a
+    /// inclinação.
+    ///
+    /// Anda pelo relógio dos sensores do próprio controle, que vem em cada
+    /// relatório. Assim o intervalo entre dois relatórios é o verdadeiro
+    /// mesmo quando eles são lidos em lote, todos no mesmo instante do
+    /// computador. No primeiro relatório, com o relógio parado ou depois de
+    /// um salto, vale o relógio do computador. O instante nunca volta.
+    fn instante_do_relatorio(&mut self, marca: u32) -> u64 {
+        // O relógio dos sensores conta terços de microssegundo.
+        let passo = self
+            .marca_anterior
+            .map(|antes| u64::from(marca.wrapping_sub(antes)) / 3);
+        self.marca_anterior = Some(marca);
+        self.instante = match passo {
+            Some(passo) if (1..=MAIOR_PASSO_DO_RELOGIO_US).contains(&passo) => {
+                self.instante.saturating_add(passo)
+            }
+            _ => {
+                let do_computador =
+                    u64::try_from(self.inicio.elapsed().as_micros()).unwrap_or(u64::MAX);
+                do_computador.max(self.instante)
+            }
+        };
+        self.instante
     }
 
     /// Controle novo: a inclinação recomeça, com a calibração dele.
     fn recomecar_os_sensores(&mut self, calibracao: Option<Calibracao>) {
         self.calibracao = calibracao;
         self.inclinacao = Inclinacao::default();
-        self.ultima_leitura = None;
+        self.instante_da_leitura = None;
+        self.avisada = None;
+        // O relógio do controle novo começa de outro ponto.
+        self.marca_anterior = None;
     }
 
     fn contar_taxa(&mut self) {
@@ -1058,7 +1259,8 @@ impl Trabalho {
             let taxa = self.relatorios_na_janela;
             self.relatorios_na_janela = 0;
             self.inicio_da_janela = Instant::now();
-            self.publicar(|estado| estado.relatorios_por_segundo = taxa);
+            // Nenhuma tela mostra a taxa: ela não acorda a interface.
+            travar(&self.estado).relatorios_por_segundo = taxa;
         }
     }
 
@@ -1078,19 +1280,318 @@ impl Trabalho {
         }
     }
 
-    /// Muda o estado e avisa a interface na hora.
+    /// Muda a situação e avisa a interface na hora.
     fn publicar(&mut self, mudar: impl FnOnce(&mut Estado)) {
         mudar(&mut travar(&self.estado));
         self.ultimo_aviso = Instant::now();
-        (self.avisar)();
+        // Quem acorda com a situação já vê o resto.
+        self.aviso_pendente = None;
+        (self.avisar)(Mudanca::Situacao);
     }
 
-    /// Avisa a interface, mas no máximo umas 30 vezes por segundo: os
-    /// relatórios chegam centenas de vezes por segundo.
-    fn avisar_com_limite(&mut self) {
-        if self.ultimo_aviso.elapsed() >= INTERVALO_DO_REDESENHO {
+    /// Anota uma mudança que chegou num relatório e avisa a interface, mas no
+    /// máximo umas 30 vezes por segundo: os relatórios chegam centenas de
+    /// vezes por segundo. Entre dois avisos fica a mudança que mais importa.
+    fn notar(&mut self, mudanca: Mudanca) {
+        self.aviso_pendente = self.aviso_pendente.max(Some(mudanca));
+        self.avisar_o_pendente();
+    }
+
+    /// Dá o aviso que esperava o intervalo mínimo, se ele já passou.
+    fn avisar_o_pendente(&mut self) {
+        if let Some(mudanca) = self.aviso_pendente
+            && self.ultimo_aviso.elapsed() >= INTERVALO_DO_REDESENHO
+        {
+            self.aviso_pendente = None;
             self.ultimo_aviso = Instant::now();
-            (self.avisar)();
+            (self.avisar)(mudanca);
         }
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    /// Onde cada campo fica no relatório USB, contando o identificador.
+    const ANALOGICO_ESQUERDO_X: usize = 1;
+    const ANALOGICO_DIREITO_Y: usize = 4;
+    const GATILHO_L2: usize = 5;
+    const GATILHO_R2: usize = 6;
+    const BOTOES: usize = 8;
+    const GIROSCOPIO: usize = 16;
+    const ACELEROMETRO_Y: usize = 24;
+    const RELOGIO: usize = 28;
+    const PRIMEIRO_TOQUE: usize = 33;
+    const SEGUNDO_TOQUE: usize = 37;
+    const BATERIA: usize = 53;
+
+    /// Direcional neutro, sem botão nenhum.
+    const NADA_APERTADO: u8 = 8;
+    /// Direcional neutro com o quadrado apertado.
+    const QUADRADO: u8 = 8 | 0x10;
+
+    /// Relatório USB de um controle largado na mesa: analógicos no centro,
+    /// nada apertado, nenhum dedo no touchpad, sensores quietos e o relógio
+    /// dos sensores em `marca`.
+    fn parado(marca: u32) -> [u8; demonstracao::TAMANHO] {
+        let mut r = demonstracao::relatorio(0.0);
+        r[ANALOGICO_ESQUERDO_X..=ANALOGICO_DIREITO_Y].fill(128);
+        r[GATILHO_L2] = 0;
+        r[GATILHO_R2] = 0;
+        r[BOTOES..BOTOES + 3].copy_from_slice(&[NADA_APERTADO, 0, 0]);
+        r[GIROSCOPIO..GIROSCOPIO + 12].fill(0);
+        r[ACELEROMETRO_Y..ACELEROMETRO_Y + 2].copy_from_slice(&8192_i16.to_le_bytes());
+        r[RELOGIO..RELOGIO + 4].copy_from_slice(&marca.to_le_bytes());
+        r[PRIMEIRO_TOQUE] |= 0x80;
+        r[SEGUNDO_TOQUE] |= 0x80;
+        r
+    }
+
+    /// O relatório parado com um byte trocado.
+    fn com(marca: u32, indice: usize, valor: u8) -> [u8; demonstracao::TAMANHO] {
+        let mut r = parado(marca);
+        r[indice] = valor;
+        r
+    }
+
+    fn ler(relatorio: &[u8]) -> Entrada {
+        entrada::interpretar(relatorio).expect("relatório válido")
+    }
+
+    /// Um serviço sem thread e sem controle, e os avisos que ele deu.
+    fn trabalho() -> (Trabalho, Arc<Mutex<Vec<Mudanca>>>) {
+        let avisos = Arc::new(Mutex::new(Vec::new()));
+        let anotar = Arc::clone(&avisos);
+        let mut trabalho = Trabalho::novo(
+            Desejado::PADRAO,
+            Arc::new(Mutex::new(Estado::default())),
+            Box::new(move |mudanca| anotar.lock().expect("avisos").push(mudanca)),
+        );
+        trabalho.mouse_permitido = false;
+        (trabalho, avisos)
+    }
+
+    fn dados(avisos: &Mutex<Vec<Mudanca>>) -> Vec<Mudanca> {
+        avisos.lock().expect("avisos").clone()
+    }
+
+    /// Faz de conta que o último aviso saiu há tempo: o próximo sai na hora.
+    fn liberar_o_aviso(trabalho: &mut Trabalho) {
+        trabalho.ultimo_aviso = Instant::now()
+            .checked_sub(INTERVALO_DO_REDESENHO)
+            .expect("relógio do computador");
+    }
+
+    /// Faz de conta que o último aviso acabou de sair: o próximo espera.
+    fn segurar_o_aviso(trabalho: &mut Trabalho) {
+        trabalho.ultimo_aviso = Instant::now() + Duration::from_secs(3600);
+    }
+
+    /// Faz de conta que ninguém mexe no controle há tempo.
+    fn largar_o_controle(trabalho: &mut Trabalho) {
+        trabalho.ultimo_uso = Instant::now()
+            .checked_sub(CONTROLE_EM_USO)
+            .expect("relógio do computador");
+    }
+
+    #[test]
+    fn o_ruido_dos_sensores_nao_e_mudanca() {
+        let antes = ler(&parado(0));
+        let mut cru = parado(5_000);
+        cru[GIROSCOPIO] = 7;
+        cru[ACELEROMETRO_Y] = 9;
+        let agora = ler(&cru);
+        assert_ne!(antes, agora);
+        assert!(!teclas_mudaram(&antes, &agora));
+        assert!(!situacao_mudou(&antes, &agora));
+    }
+
+    #[test]
+    fn o_analogico_que_treme_nao_conta_e_o_que_anda_conta() {
+        let antes = ler(&parado(0));
+        for indice in ANALOGICO_ESQUERDO_X..=ANALOGICO_DIREITO_Y {
+            for vizinho in [127, 129] {
+                assert!(
+                    !teclas_mudaram(&antes, &ler(&com(0, indice, vizinho))),
+                    "byte {indice} em {vizinho}"
+                );
+            }
+            for longe in [128 - FOLGA_DO_ANALOGICO, 128 + FOLGA_DO_ANALOGICO] {
+                assert!(
+                    teclas_mudaram(&antes, &ler(&com(0, indice, longe))),
+                    "byte {indice} em {longe}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn tecla_direcional_gatilho_e_toque_contam() {
+        let antes = ler(&parado(0));
+        let trocas = [
+            ("quadrado", BOTOES, QUADRADO),
+            ("direcional para cima", BOTOES, 0),
+            ("L2", GATILHO_L2, 1),
+            ("R2", GATILHO_R2, 1),
+            ("dedo no touchpad", PRIMEIRO_TOQUE, 0x05),
+        ];
+        for (nome, indice, valor) in trocas {
+            let agora = ler(&com(0, indice, valor));
+            assert!(teclas_mudaram(&antes, &agora), "{nome}");
+            assert!(!situacao_mudou(&antes, &agora), "{nome}");
+        }
+    }
+
+    #[test]
+    fn a_bateria_e_situacao_e_nao_tecla() {
+        let antes = ler(&parado(0));
+        let agora = ler(&com(0, BATERIA, 0x05));
+        assert_ne!(antes.bateria, agora.bateria);
+        assert!(situacao_mudou(&antes, &agora));
+        assert!(!teclas_mudaram(&antes, &agora));
+    }
+
+    #[test]
+    fn com_o_controle_parado_so_o_primeiro_relatorio_avisa() {
+        let (mut trabalho, avisos) = trabalho();
+        liberar_o_aviso(&mut trabalho);
+        trabalho.receber(ler(&parado(0)));
+        assert_eq!(dados(&avisos), [Mudanca::Situacao]);
+
+        let mut ultimo = parado(0);
+        for n in 1..=200_u32 {
+            liberar_o_aviso(&mut trabalho);
+            ultimo = parado(n * 5_000);
+            // Os sensores chiam e um analógico treme entre dois vizinhos.
+            ultimo[GIROSCOPIO] = (n % 5) as u8;
+            ultimo[ANALOGICO_ESQUERDO_X] = 128 + (n % 2) as u8;
+            trabalho.receber(ler(&ultimo));
+        }
+        trabalho.avisar_o_pendente();
+        assert_eq!(dados(&avisos), [Mudanca::Situacao]);
+        // Mesmo sem aviso, o estado fica em dia para quem for olhar.
+        assert_eq!(travar(&trabalho.estado).entrada, Some(ler(&ultimo)));
+    }
+
+    #[test]
+    fn parado_le_em_lotes_e_uma_tecla_volta_a_ler_na_hora() {
+        let (mut trabalho, avisos) = trabalho();
+        liberar_o_aviso(&mut trabalho);
+        trabalho.receber(ler(&parado(0)));
+        // Recém-ligado ainda conta como em uso.
+        assert!(!trabalho.pode_ler_em_lotes());
+
+        largar_o_controle(&mut trabalho);
+        assert!(trabalho.pode_ler_em_lotes());
+        trabalho.receber(ler(&parado(5_000)));
+        assert!(trabalho.pode_ler_em_lotes());
+
+        liberar_o_aviso(&mut trabalho);
+        trabalho.receber(ler(&com(10_000, BOTOES, QUADRADO)));
+        assert!(!trabalho.pode_ler_em_lotes());
+        assert_eq!(dados(&avisos), [Mudanca::Situacao, Mudanca::Teclas]);
+    }
+
+    #[test]
+    fn pegar_o_controle_volta_a_ler_na_hora_sem_avisar() {
+        let (mut trabalho, avisos) = trabalho();
+        liberar_o_aviso(&mut trabalho);
+        trabalho.receber(ler(&parado(0)));
+        largar_o_controle(&mut trabalho);
+        assert!(trabalho.pode_ler_em_lotes());
+
+        // Um giro forte, de quem pegou o controle na mão.
+        let mut cru = parado(5_000);
+        cru[GIROSCOPIO..GIROSCOPIO + 2].copy_from_slice(&4_000_i16.to_le_bytes());
+        let leitura = ler(&cru);
+        assert!(Leitura::de(leitura.giroscopio, leitura.acelerometro, None).em_movimento());
+        liberar_o_aviso(&mut trabalho);
+        trabalho.receber(leitura);
+        assert!(!trabalho.pode_ler_em_lotes());
+        assert_eq!(dados(&avisos), [Mudanca::Situacao]);
+    }
+
+    #[test]
+    fn quem_precisa_de_cada_relatorio_na_hora_nao_le_em_lotes() {
+        let (mut trabalho, _) = trabalho();
+        largar_o_controle(&mut trabalho);
+        assert!(trabalho.pode_ler_em_lotes());
+
+        trabalho.desejado.medidor_de_voz = true;
+        assert!(!trabalho.pode_ler_em_lotes());
+        trabalho.desejado.medidor_de_voz = false;
+
+        trabalho.fim_da_vibracao = Some(Instant::now());
+        assert!(!trabalho.pode_ler_em_lotes());
+        trabalho.fim_da_vibracao = None;
+
+        trabalho.quadros_para_desligar_o_microfone = 1;
+        assert!(!trabalho.pode_ler_em_lotes());
+        trabalho.quadros_para_desligar_o_microfone = 0;
+
+        assert!(trabalho.pode_ler_em_lotes());
+    }
+
+    #[test]
+    fn o_aviso_que_espera_nao_se_perde_e_fica_com_o_mais_importante() {
+        let (mut trabalho, avisos) = trabalho();
+        segurar_o_aviso(&mut trabalho);
+        trabalho.receber(ler(&parado(0)));
+        assert!(dados(&avisos).is_empty());
+        liberar_o_aviso(&mut trabalho);
+        trabalho.avisar_o_pendente();
+        assert_eq!(dados(&avisos), [Mudanca::Situacao]);
+
+        // Uma tecla e depois a bateria, antes de o intervalo passar: sai um
+        // aviso só, o da situação.
+        segurar_o_aviso(&mut trabalho);
+        trabalho.receber(ler(&com(5_000, BOTOES, QUADRADO)));
+        assert_eq!(trabalho.aviso_pendente, Some(Mudanca::Teclas));
+        let mut cru = com(10_000, BOTOES, QUADRADO);
+        cru[BATERIA] = 0x05;
+        trabalho.receber(ler(&cru));
+        assert_eq!(dados(&avisos), [Mudanca::Situacao]);
+        liberar_o_aviso(&mut trabalho);
+        trabalho.avisar_o_pendente();
+        assert_eq!(dados(&avisos), [Mudanca::Situacao, Mudanca::Situacao]);
+
+        // Sem nada pendente, nada sai.
+        liberar_o_aviso(&mut trabalho);
+        trabalho.avisar_o_pendente();
+        assert_eq!(dados(&avisos).len(), 2);
+    }
+
+    #[test]
+    fn o_instante_anda_pelo_relogio_dos_sensores() {
+        let (mut trabalho, _) = trabalho();
+        let primeiro = trabalho.instante_do_relatorio(1_000);
+        // 3000 terços de microssegundo são 1 ms, mesmo com os dois relatórios
+        // lidos no mesmo instante do computador.
+        assert_eq!(trabalho.instante_do_relatorio(4_000), primeiro + 1_000);
+        assert_eq!(trabalho.instante_do_relatorio(7_000), primeiro + 2_000);
+    }
+
+    #[test]
+    fn o_relogio_dos_sensores_da_a_volta_sem_salto() {
+        let (mut trabalho, _) = trabalho();
+        let antes = trabalho.instante_do_relatorio(u32::MAX - 1_499);
+        assert_eq!(trabalho.instante_do_relatorio(1_500), antes + 1_000);
+    }
+
+    #[test]
+    fn relogio_parado_ou_com_salto_nao_faz_o_instante_voltar_nem_disparar() {
+        let (mut trabalho, _) = trabalho();
+        let primeiro = trabalho.instante_do_relatorio(10);
+        let parado = trabalho.instante_do_relatorio(10);
+        assert!(parado >= primeiro);
+        // Um salto de cinco segundos no relógio do controle não vira cinco
+        // segundos de mouse ou de inclinação.
+        let salto = trabalho.instante_do_relatorio(10 + 15_000_000);
+        assert!(salto >= parado);
+        assert!(salto - parado < 5_000_000);
+        // O relógio que recomeça do zero também não faz o instante voltar.
+        let recomeco = trabalho.instante_do_relatorio(5);
+        assert!(recomeco >= salto);
     }
 }

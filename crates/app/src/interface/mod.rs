@@ -6,6 +6,13 @@
 //! Com o ícone na bandeja, a janela começa escondida e fechar a janela só a
 //! esconde: o serviço segue rodando até a pessoa escolher "Sair" no menu do
 //! ícone.
+//!
+//! A janela só se redesenha quando algo que ela mostra muda (issue 47). O
+//! serviço diz o que mudou ([`Mudanca`]) e [`quadro_do_aviso`] decide se
+//! vale um quadro; o que se move sozinho na tela pede os próprios quadros.
+//! Em segundo plano os enfeites param ([`desenho::animar_enfeite`]) e o que
+//! segue o controle ao vivo cai para 10 quadros por segundo
+//! ([`desenho::animar_ao_vivo`]).
 
 mod gatilhos;
 mod guardados;
@@ -30,7 +37,7 @@ use crate::icones::Icone;
 use crate::inicio;
 use crate::instancia;
 use crate::sensores;
-use crate::servico::{Audio, Comando, Conexao, Desejado, Estado, Servico};
+use crate::servico::{Audio, Comando, Conexao, Desejado, Estado, Mudanca, Servico, teclas_mudaram};
 use crate::tema::{self, Tema};
 
 use gatilhos::EscolhaDeGatilho;
@@ -53,6 +60,27 @@ const BARRA_A_VISTA: f64 = 0.9;
 const BARRA_SUMINDO: f64 = 0.4;
 /// Intervalo entre quadros quando algo na tela se anima sozinho.
 const QUADRO_DA_ANIMACAO: Duration = Duration::from_millis(33);
+/// Depois que uma tecla, um analógico ou um toque muda, por quanto tempo a
+/// janela segue desenhando cada quadro, em segundos: o movimento sai liso e
+/// os rastros têm tempo de se desfazer.
+const CAUDA_DO_USO: f64 = 0.75;
+
+/// Um aviso do serviço vale um quadro? Devolve em quanto tempo o quadro deve
+/// sair, ou `None` se o aviso não muda nada que apareça.
+///
+/// A situação (conexão, bateria, mudo) vale sempre e na hora, porque a
+/// bandeja também a mostra. As teclas só valem com a janela à vista: na hora
+/// com ela em foco, e sem pressa em segundo plano, onde ela pode estar atrás
+/// de um jogo em tela cheia.
+fn quadro_do_aviso(mudanca: Mudanca, a_vista: bool, em_foco: bool) -> Option<Duration> {
+    match mudanca {
+        Mudanca::Situacao => Some(Duration::ZERO),
+        Mudanca::Teclas if !a_vista => None,
+        Mudanca::Teclas if em_foco => Some(Duration::ZERO),
+        Mudanca::Teclas => Some(desenho::QUADRO_EM_SEGUNDO_PLANO),
+    }
+}
+
 /// Tamanho da janela ao abrir, em pontos.
 const TAMANHO_DA_JANELA: egui::Vec2 = egui::vec2(1040.0, 720.0);
 /// Menor tamanho que a janela aceita, em pontos.
@@ -167,6 +195,11 @@ pub struct Aplicativo {
     rastros: Rastros,
     /// Sequência e marca de tempo do último estado posto nos rastros.
     ultimo_estado_visto: Option<(u8, u32)>,
+    /// O estado em que as teclas mudaram pela última vez, e até quando a
+    /// janela segue desenhando cada quadro por causa disso (relógio da
+    /// interface).
+    teclas_vistas: Option<ds_nucleo::entrada::Entrada>,
+    em_uso_ate: f64,
     /// Até quando o desenho treme (relógio da interface).
     vibrando_ate: f64,
     /// Lado do teste de vibração: -1 esquerdo, 1 direito, 0 os dois.
@@ -188,9 +221,11 @@ pub struct Aplicativo {
     aviso_do_inicio: Option<String>,
     /// Pedidos do ícone da bandeja e de cópias do aplicativo abertas depois.
     pedidos: mpsc::Receiver<Pedido>,
-    /// A janela está à vista. Escondida, ela não é desenhada e o serviço
-    /// acorda a interface no máximo uma vez por segundo.
+    /// A janela está fora da bandeja. Escondida, ela não é desenhada.
     janela_visivel: Arc<AtomicBool>,
+    /// A janela está fora da bandeja e não está minimizada: só assim as
+    /// teclas do controle valem um quadro. O serviço lê daqui.
+    a_vista: Arc<AtomicBool>,
     /// Ainda não passou o primeiro quadro.
     primeiro_quadro: bool,
     /// A janela nasceu com um pixel, para começar na bandeja sem piscar.
@@ -290,6 +325,7 @@ impl Aplicativo {
         };
         // Com o ícone na bandeja, a janela começa escondida.
         let janela_visivel = Arc::new(AtomicBool::new(bandeja.is_none() || comecar_a_vista));
+        let a_vista = Arc::new(AtomicBool::new(janela_visivel.load(Ordering::Relaxed)));
         if let Some(escuta) = escuta {
             let ctx = cc.egui_ctx.clone();
             let atendida = instancia::atender(escuta, move |pedido| {
@@ -301,14 +337,13 @@ impl Aplicativo {
         }
 
         let ctx = cc.egui_ctx.clone();
-        let visivel = Arc::clone(&janela_visivel);
+        let vista = Arc::clone(&a_vista);
         let desejado = guardados.desejado();
-        let servico = Servico::iniciar(desejado, demonstracao, move || {
-            if visivel.load(Ordering::Relaxed) {
-                ctx.request_repaint();
-            } else {
-                // Escondida, a interface só acompanha o ícone da bandeja.
-                ctx.request_repaint_after(Duration::from_secs(1));
+        let servico = Servico::iniciar(desejado, demonstracao, move |mudanca| {
+            let a_vista = vista.load(Ordering::Relaxed);
+            let em_foco = ctx.input(|i| i.focused);
+            if let Some(espera) = quadro_do_aviso(mudanca, a_vista, em_foco) {
+                ctx.request_repaint_after(espera);
             }
         })?;
         let aplicativo = Self {
@@ -322,6 +357,8 @@ impl Aplicativo {
             ajustes_do_mouse: guardados.ajustes_do_mouse,
             rastros: Rastros::default(),
             ultimo_estado_visto: None,
+            teclas_vistas: None,
+            em_uso_ate: f64::NEG_INFINITY,
             vibrando_ate: 0.0,
             lado_da_vibracao: 0.0,
             vista3d: controle3d::Vista::nova(cc),
@@ -333,6 +370,7 @@ impl Aplicativo {
             aviso_do_inicio,
             pedidos,
             janela_visivel,
+            a_vista,
             primeiro_quadro: true,
             nasceu_minuscula: !comecar_a_vista,
             saindo: false,
@@ -454,7 +492,7 @@ impl Aplicativo {
     fn cor_da_luz(&self, ui: &egui::Ui, estado: &Estado) -> Color32 {
         let luz = self.desejado.luz;
         if luz.efeito.animado() {
-            ui.ctx().request_repaint_after(QUADRO_DA_ANIMACAO);
+            desenho::animar_medidor(ui.ctx());
         }
         let bateria = estado
             .entrada
@@ -464,13 +502,23 @@ impl Aplicativo {
         Color32::from_rgb(cor.vermelho, cor.verde, cor.azul)
     }
 
-    /// Acompanha o estado novo: rastros dos dedos no touchpad.
-    fn acompanhar(&mut self, estado: &Estado) {
+    /// Acompanha o estado novo: rastros dos dedos no touchpad e, quando as
+    /// teclas mudam, a marca de que o controle está em uso em `agora`.
+    fn acompanhar(&mut self, estado: &Estado, agora: f64) {
         let Some(entrada) = estado.entrada.as_ref() else {
             self.rastros.atualizar(None);
             self.ultimo_estado_visto = None;
+            self.teclas_vistas = None;
             return;
         };
+        if self
+            .teclas_vistas
+            .as_ref()
+            .is_none_or(|antes| teclas_mudaram(antes, entrada))
+        {
+            self.teclas_vistas = Some(*entrada);
+            self.em_uso_ate = agora + CAUDA_DO_USO;
+        }
         let marca = (entrada.sequencia, entrada.marca_de_tempo_dos_sensores);
         if self.ultimo_estado_visto == Some(marca) {
             return;
@@ -721,6 +769,13 @@ impl eframe::App for Aplicativo {
             bandeja.mostrar(conectado, &dica);
         }
         self.guardar_quando_mudar(ctx);
+        // Minimizada, a janela também não é desenhada: as teclas do controle
+        // não precisam acordá-la.
+        let minimizada = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
+        self.a_vista.store(
+            self.janela_visivel.load(Ordering::Relaxed) && !minimizada,
+            Ordering::Relaxed,
+        );
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -730,7 +785,14 @@ impl eframe::App for Aplicativo {
             return;
         }
         let estado = self.servico.estado();
-        self.acompanhar(&estado);
+        let agora = ui.input(|i| i.time);
+        self.acompanhar(&estado, agora);
+        // Com o controle em uso e a janela em foco, cada quadro da tela: o
+        // serviço avisa das teclas no máximo 30 vezes por segundo, e a tela
+        // mostra mais.
+        if agora < self.em_uso_ate {
+            desenho::animar_ao_vivo(ui.ctx());
+        }
         let p = tema::paleta(ui);
         tema::pintar_fundo(ui.painter(), ui.max_rect(), &p);
         egui::Panel::left("navegacao")
@@ -794,5 +856,38 @@ impl eframe::App for Aplicativo {
             self.aviso_dos_ajustes = self.ajustes_agora().gravar().err();
         }
         self.servico.encerrar();
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn escondida_a_janela_so_acorda_com_o_que_a_bandeja_mostra() {
+        for em_foco in [false, true] {
+            assert_eq!(
+                quadro_do_aviso(Mudanca::Situacao, false, em_foco),
+                Some(Duration::ZERO)
+            );
+            assert_eq!(quadro_do_aviso(Mudanca::Teclas, false, em_foco), None);
+        }
+    }
+
+    #[test]
+    fn a_vista_as_teclas_saem_na_hora_em_foco_e_sem_pressa_em_segundo_plano() {
+        assert_eq!(
+            quadro_do_aviso(Mudanca::Teclas, true, true),
+            Some(Duration::ZERO)
+        );
+        assert_eq!(
+            quadro_do_aviso(Mudanca::Teclas, true, false),
+            Some(desenho::QUADRO_EM_SEGUNDO_PLANO)
+        );
+        // A situação não espera nem em segundo plano.
+        assert_eq!(
+            quadro_do_aviso(Mudanca::Situacao, true, false),
+            Some(Duration::ZERO)
+        );
     }
 }
