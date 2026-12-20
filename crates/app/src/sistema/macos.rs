@@ -28,6 +28,19 @@ pub const TEM_SOM_DO_PC: bool = false;
 /// O medidor de voz ainda não existe neste sistema (issue 8).
 pub const TEM_MEDIDOR_DE_VOZ: bool = false;
 
+/// O residente não tem janela: no macOS ele fica como acessório, só com o
+/// ícone na barra de menus, sem ícone no Dock e sem entrar na troca de
+/// aplicativos. A janela, que é outro processo, aparece no Dock enquanto
+/// estiver aberta.
+///
+/// Escrito a partir do código-fonte do winit 0.30.13 e nunca compilado: esta
+/// máquina não compila para o macOS (issue 8).
+pub fn preparar_o_laco_do_residente<T: 'static>(laco: &mut winit::event_loop::EventLoopBuilder<T>) {
+    use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
+
+    laco.with_activation_policy(ActivationPolicy::Accessory);
+}
+
 /// Começar junto com o sistema, no macOS: um LaunchAgent em
 /// `~/Library/LaunchAgents`.
 pub mod inicio {

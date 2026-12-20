@@ -28,3 +28,10 @@ pub const TEM_SOM_DO_PC: bool = true;
 
 /// O medidor de voz do microfone do controle existe.
 pub const TEM_MEDIDOR_DE_VOZ: bool = true;
+
+/// O laço de eventos do residente, que não tem janela, não precisa de nada
+/// de especial neste sistema.
+pub fn preparar_o_laco_do_residente<T: 'static>(
+    _laco: &mut winit::event_loop::EventLoopBuilder<T>,
+) {
+}

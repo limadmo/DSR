@@ -17,6 +17,9 @@ ds-virtual = { path = "../virtual" }
 eframe = "0.38.0"
 enigo = "0.6.1"
 tray-icon = { version = "0.28.0", default-features = false, features = ["ksni"] }
+# O laço de eventos do residente, que não tem janela (issue 51). É o mesmo
+# winit que o eframe já traz; sem recursos próprios, vale o que o eframe liga.
+winit = { version = "0.30.13", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 # Som do PC no controle (issue 30): captura da saída de som padrão e Opus.

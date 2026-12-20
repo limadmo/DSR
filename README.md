@@ -152,7 +152,7 @@ Os ajustes ficam em `ajustes.txt`, na pasta de configuração do usuário (`%APP
 | `crates/hid` (`ds-hid`) | Acha, abre e conversa com o controle pelo HID do sistema, em modo usuário. |
 | `crates/usbip` (`ds-usbip`) | O protocolo USB/IP do lado do servidor. Não sabe nada do DualSense. |
 | `crates/virtual` (`ds-virtual`) | Os controles USB virtuais servidos por USB/IP: o Xbox 360 com fio e o DualSense de cabo. |
-| `crates/app` (`ds-app`) | O aplicativo (`dsr`), feito com `egui`. |
+| `crates/app` (`ds-app`) | O aplicativo (`dsr`). Roda em dois processos do mesmo executável: o residente, sempre ligado, cuida do controle e mora na bandeja; a janela, feita com `egui`, só existe enquanto está aberta. |
 | `crates/sonda` (`ds-sonda`) | Programa de teste que confere o núcleo contra um controle real. |
 
 As decisões de arquitetura estão em `CLAUDE.md` e nas issues do repositório.

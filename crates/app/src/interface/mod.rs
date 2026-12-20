@@ -1,47 +1,49 @@
 //! A janela do aplicativo: barra lateral com as páginas e o conteúdo.
 //!
-//! A interface guarda só o que a pessoa escolheu. Cada mudança vira um
-//! [`Comando`] para o serviço, que fala com o controle.
-//!
-//! Com o ícone na bandeja, a janela começa escondida e fechar a janela só a
-//! esconde: o serviço segue rodando até a pessoa escolher "Sair" no menu do
-//! ícone.
+//! A interface é um processo à parte, que só existe enquanto a janela está
+//! aberta (issue 51). Quem a abre é o residente ([`crate::residente`]), que
+//! fica com o controle, os ajustes e a bandeja. A interface não fala com o
+//! controle nem grava os ajustes: ela mostra o estado que o residente manda e
+//! diz a ele o que a pessoa escolheu, pela [`Ligacao`]. Fechar a janela
+//! encerra só este processo; o residente segue na bandeja até a pessoa
+//! escolher "Sair" no menu do ícone.
 //!
 //! A janela só se redesenha quando algo que ela mostra muda (issue 47). O
 //! serviço diz o que mudou ([`Mudanca`]) e [`quadro_do_aviso`] decide se
 //! vale um quadro; o que se move sozinho na tela pede os próprios quadros.
+//! A cada quadro desenhado a janela pede ao residente o estado mais novo, e
+//! é assim que as páginas ao vivo se atualizam.
 //! Em segundo plano os enfeites param ([`desenho::animar_enfeite`]) e o que
 //! segue o controle ao vivo cai para 10 quadros por segundo
 //! ([`desenho::animar_ao_vivo`]).
 
-mod gatilhos;
-mod guardados;
+mod ligacao;
 mod paginas;
 
-use std::net::TcpListener;
+use std::cell::Cell;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc;
 use std::time::Duration;
 
 use eframe::egui::{self, Align2, Color32, FontId, RichText, ViewportCommand, pos2};
 
-use ds_nucleo::Transporte;
 use ds_nucleo::entrada::EstadoDaBateria;
 use ds_nucleo::toque::Ajustes;
 
-use crate::bandeja::{Bandeja, Pedido};
+use crate::canal::{Escolhido, Ola, ParaOResidente};
 use crate::controle3d;
 use crate::desenho::{self, Rastros};
+use crate::gatilhos::EscolhaDeGatilho;
+use crate::guardados::{self, Guardados};
 use crate::icones::Icone;
 use crate::inicio;
-use crate::instancia;
 use crate::sensores;
-use crate::servico::{Audio, Comando, Conexao, Desejado, Estado, Mudanca, Servico, teclas_mudaram};
+use crate::servico::{
+    Audio, Conexao, Desejado, Estado, Mudanca, nome_do_transporte, teclas_mudaram,
+};
 use crate::tema::{self, Tema};
 
-use gatilhos::EscolhaDeGatilho;
-use guardados::Guardados;
+pub use ligacao::Ligacao;
+use ligacao::Recado;
 
 /// Largura da barra lateral.
 const LARGURA_DA_LATERAL: f32 = 228.0;
@@ -68,10 +70,10 @@ const CAUDA_DO_USO: f64 = 0.75;
 /// Um aviso do serviço vale um quadro? Devolve em quanto tempo o quadro deve
 /// sair, ou `None` se o aviso não muda nada que apareça.
 ///
-/// A situação (conexão, bateria, mudo) vale sempre e na hora, porque a
-/// bandeja também a mostra. As teclas só valem com a janela à vista: na hora
-/// com ela em foco, e sem pressa em segundo plano, onde ela pode estar atrás
-/// de um jogo em tela cheia.
+/// A situação (conexão, bateria, mudo) vale sempre e na hora. As teclas só
+/// valem com a janela à vista, e não minimizada: na hora com ela em foco, e
+/// sem pressa em segundo plano, onde ela pode estar atrás de um jogo em tela
+/// cheia.
 fn quadro_do_aviso(mudanca: Mudanca, a_vista: bool, em_foco: bool) -> Option<Duration> {
     match mudanca {
         Mudanca::Situacao => Some(Duration::ZERO),
@@ -86,44 +88,14 @@ const TAMANHO_DA_JANELA: egui::Vec2 = egui::vec2(1040.0, 720.0);
 /// Menor tamanho que a janela aceita, em pontos.
 const MENOR_JANELA: egui::Vec2 = egui::vec2(760.0, 520.0);
 
-/// A janela começa só na bandeja, a menos que peçam `--janela`.
-fn comeca_na_bandeja(argumentos: &[String]) -> bool {
-    !argumentos.iter().any(|a| a == "--janela")
-}
-
 /// Como criar a janela.
-///
-/// Para começar na bandeja, ela nasce com um pixel e sem moldura: o eframe a
-/// mostra depois do primeiro quadro, sem opção de evitar, e assim o que
-/// aparece por esse instante é invisível. No primeiro quadro ela se esconde e
-/// ganha moldura, tamanho e posição ([`arrumar_a_janela`]).
-pub fn janela(argumentos: &[String]) -> egui::ViewportBuilder {
-    let janela = egui::ViewportBuilder::default()
+pub fn janela() -> egui::ViewportBuilder {
+    egui::ViewportBuilder::default()
         .with_title("DSR")
         .with_app_id("dsr")
-        .with_icon(Arc::new(crate::bandeja::icone_da_janela()));
-    if comeca_na_bandeja(argumentos) {
-        janela
-            .with_decorations(false)
-            .with_inner_size([1.0, 1.0])
-            .with_min_inner_size([1.0, 1.0])
-    } else {
-        janela
-            .with_inner_size(TAMANHO_DA_JANELA)
-            .with_min_inner_size(MENOR_JANELA)
-    }
-}
-
-/// Dá à janela que nasceu com um pixel a moldura, o tamanho e o lugar de
-/// verdade: no meio da tela, como o eframe faria.
-fn arrumar_a_janela(ctx: &egui::Context) {
-    ctx.send_viewport_cmd(ViewportCommand::Decorations(true));
-    ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(MENOR_JANELA));
-    ctx.send_viewport_cmd(ViewportCommand::InnerSize(TAMANHO_DA_JANELA));
-    if let Some(tela) = ctx.input(|i| i.viewport().monitor_size) {
-        let canto = ((tela - TAMANHO_DA_JANELA) * 0.5).max(egui::Vec2::ZERO);
-        ctx.send_viewport_cmd(ViewportCommand::OuterPosition(canto.to_pos2()));
-    }
+        .with_icon(Arc::new(crate::bandeja::icone_da_janela()))
+        .with_inner_size(TAMANHO_DA_JANELA)
+        .with_min_inner_size(MENOR_JANELA)
 }
 
 /// As páginas da barra lateral.
@@ -182,9 +154,13 @@ impl Pagina {
     }
 }
 
-/// O aplicativo inteiro.
+/// A janela do aplicativo.
 pub struct Aplicativo {
-    servico: Servico,
+    /// Por onde chegam o estado e os recados do residente, e por onde vai o
+    /// que a pessoa escolhe.
+    ligacao: Ligacao,
+    /// O que já foi mandado ao residente: os ajustes e o medidor de voz.
+    enviados: Cell<(Guardados, bool)>,
     pagina: Pagina,
     tema: Tema,
     desejado: Desejado,
@@ -208,10 +184,8 @@ pub struct Aplicativo {
     vista3d: controle3d::Vista,
     /// Leituras dos sensores dos últimos segundos, para o gráfico.
     historico_dos_sensores: sensores::Historico,
-    /// Ícone na bandeja. Sem ele, a janela fica sempre à vista e fechar
-    /// encerra o aplicativo, como antes.
-    bandeja: Option<Bandeja>,
-    /// Por que o ícone da bandeja não apareceu.
+    /// Por que o ícone da bandeja não apareceu. Sem ícone, fechar a janela
+    /// encerra o aplicativo.
     aviso_da_bandeja: Option<String>,
     /// Modo demonstração: nada do sistema é tocado.
     demonstracao: bool,
@@ -219,19 +193,11 @@ pub struct Aplicativo {
     com_o_sistema: bool,
     /// Por que não deu para ler ou mudar o começo com o sistema.
     aviso_do_inicio: Option<String>,
-    /// Pedidos do ícone da bandeja e de cópias do aplicativo abertas depois.
-    pedidos: mpsc::Receiver<Pedido>,
-    /// A janela está fora da bandeja. Escondida, ela não é desenhada.
-    janela_visivel: Arc<AtomicBool>,
-    /// A janela está fora da bandeja e não está minimizada: só assim as
-    /// teclas do controle valem um quadro. O serviço lê daqui.
-    a_vista: Arc<AtomicBool>,
-    /// Ainda não passou o primeiro quadro.
-    primeiro_quadro: bool,
-    /// A janela nasceu com um pixel, para começar na bandeja sem piscar.
-    nasceu_minuscula: bool,
-    /// A pessoa escolheu "Sair": o próximo fechamento encerra de vez.
-    saindo: bool,
+    /// Quantas voltas a janela já deu, até duas. Na segunda, já à vista, ela
+    /// vem para a frente.
+    voltas: u8,
+    /// A janela já está fechando: o residente já sabe, se era para saber.
+    fechando: bool,
     /// Fechar a janela deixa o aplicativo na bandeja (chave da página
     /// Configurações). Desligada, fechar encerra.
     manter_na_bandeja: bool,
@@ -240,12 +206,7 @@ pub struct Aplicativo {
     /// Deslocamento da página e quando ele mudou pela última vez (relógio da
     /// interface), para mostrar a barra de rolagem só depois de rolar.
     ultima_rolagem: (f32, f64),
-    /// Ajustes como estão no arquivo (issue 26).
-    guardados: Guardados,
-    /// Quando gravar os ajustes que mudaram (relógio da interface). Espera um
-    /// pouco, para não gravar a cada passo de um deslizante.
-    gravar_em: Option<f64>,
-    /// Problema ao ler ou gravar os ajustes.
+    /// Problema do residente ao ler ou gravar os ajustes (issue 26).
     aviso_dos_ajustes: Option<String>,
     /// Trocas de mudo pelo botão do controle que a interface já acompanhou.
     apertos_do_mudo_vistos: u32,
@@ -259,37 +220,19 @@ pub struct Aplicativo {
 }
 
 impl Aplicativo {
-    /// Aplica o tema, põe o ícone na bandeja e começa o serviço do controle.
+    /// Aplica o tema e monta a janela com o que o residente mandou no olá.
     ///
-    /// Argumentos aceitos: `--demonstracao` (controle de mentira, sem HID),
-    /// `--janela` (começa com a janela à vista, em vez de só na bandeja),
-    /// `--tema=PS5` e `--pagina=Luz` (nomes como aparecem na tela).
-    ///
-    /// `escuta` é a porta da cópia única: por ela chegam os pedidos das
-    /// cópias abertas depois desta.
-    ///
-    /// # Errors
-    ///
-    /// O sistema não deixou criar a thread do serviço.
+    /// Argumentos aceitos: `--demonstracao` (o residente está com o controle
+    /// de mentira, e aqui nada do sistema é tocado), `--tema=PS5` e
+    /// `--pagina=Luz` (nomes como aparecem na tela).
     pub fn novo(
         cc: &eframe::CreationContext<'_>,
         argumentos: &[String],
-        escuta: Option<TcpListener>,
-    ) -> std::io::Result<Self> {
+        ligacao: Ligacao,
+        ola: Ola,
+    ) -> Self {
         let demonstracao = argumentos.iter().any(|a| a == "--demonstracao");
-        // Os ajustes da última vez (issue 26). Antes de ler, traz o que ficou
-        // guardado com o nome antigo do aplicativo (issue 48). Na demonstração,
-        // nada é lido nem trazido.
-        let (guardados, aviso_dos_ajustes) = if demonstracao {
-            (Guardados::default(), None)
-        } else {
-            let aviso_do_nome_antigo = inicio::trazer_do_nome_antigo().err();
-            match Guardados::ler() {
-                Ok(guardados) => (guardados, aviso_do_nome_antigo),
-                Err(erro) => (Guardados::default(), Some(erro)),
-            }
-        };
-        let comecar_a_vista = !comeca_na_bandeja(argumentos);
+        let guardados = ola.ajustes;
         let valor = |chave: &str| {
             argumentos
                 .iter()
@@ -311,49 +254,24 @@ impl Aplicativo {
             .unwrap_or(Pagina::Controle);
         tema::aplicar(&cc.egui_ctx, tema);
 
-        let (envio, pedidos) = mpsc::channel();
-        // Na primeira abertura, liga o começo com o sistema (padrão: ligado).
-        // Na demonstração, a chave só existe na tela.
+        // O residente já preparou o começo com o sistema; aqui só se lê como
+        // ficou. Na demonstração, a chave só existe na tela.
         let (com_o_sistema, aviso_do_inicio) = if demonstracao {
             (true, None)
         } else {
-            match inicio::preparar() {
-                Ok(ligado) => (ligado, None),
+            match inicio::ligado() {
+                Ok(ligado) => (ligado, ola.aviso_do_inicio),
                 Err(erro) => (false, Some(erro)),
             }
         };
-        let (bandeja, aviso_da_bandeja) = match Bandeja::nova(&cc.egui_ctx, envio.clone()) {
-            Ok(bandeja) => (Some(bandeja), None),
-            Err(erro) => (None, Some(erro)),
-        };
-        // Com o ícone na bandeja, a janela começa escondida.
-        let janela_visivel = Arc::new(AtomicBool::new(bandeja.is_none() || comecar_a_vista));
-        let a_vista = Arc::new(AtomicBool::new(janela_visivel.load(Ordering::Relaxed)));
-        if let Some(escuta) = escuta {
-            let ctx = cc.egui_ctx.clone();
-            let atendida = instancia::atender(escuta, move |pedido| {
-                let _ = envio.send(pedido);
-                ctx.request_repaint();
-            });
-            // Sem a thread, as cópias abertas depois só não acham esta.
-            drop(atendida);
-        }
-
-        let ctx = cc.egui_ctx.clone();
-        let vista = Arc::clone(&a_vista);
-        let desejado = guardados.desejado();
-        let servico = Servico::iniciar(desejado, demonstracao, move |mudanca| {
-            let a_vista = vista.load(Ordering::Relaxed);
-            let em_foco = ctx.input(|i| i.focused);
-            if let Some(espera) = quadro_do_aviso(mudanca, a_vista, em_foco) {
-                ctx.request_repaint_after(espera);
-            }
-        })?;
-        let aplicativo = Self {
-            servico,
+        // Daqui em diante, o que chegar do residente acorda a janela.
+        ligacao.acordar(&cc.egui_ctx);
+        Self {
+            ligacao,
+            enviados: Cell::new((guardados, false)),
             pagina,
             tema,
-            desejado,
+            desejado: guardados.desejado(),
             gatilhos: guardados.gatilhos,
             audio: guardados.audio.unwrap_or(guardados::AUDIO_PADRAO),
             mouse_ligado: guardados.mouse_ligado,
@@ -366,63 +284,59 @@ impl Aplicativo {
             lado_da_vibracao: 0.0,
             vista3d: controle3d::Vista::nova(cc),
             historico_dos_sensores: sensores::Historico::default(),
-            bandeja,
-            aviso_da_bandeja,
+            aviso_da_bandeja: ola.aviso_da_bandeja,
             demonstracao,
             com_o_sistema,
             aviso_do_inicio,
-            pedidos,
-            janela_visivel,
-            a_vista,
-            primeiro_quadro: true,
-            nasceu_minuscula: !comecar_a_vista,
-            saindo: false,
+            voltas: 0,
+            fechando: false,
             manter_na_bandeja: demonstracao || crate::preferencias::manter_na_bandeja(),
             aviso_da_escolha_da_bandeja: None,
             ultima_rolagem: (0.0, f64::NEG_INFINITY),
-            guardados,
-            gravar_em: None,
-            aviso_dos_ajustes,
-            apertos_do_mudo_vistos: 0,
-            quedas_com_o_medidor_vistas: 0,
+            aviso_dos_ajustes: ola.aviso_dos_ajustes,
+            // Os ajustes do olá já contam com estes apertos e estas quedas.
+            apertos_do_mudo_vistos: ola.estado.apertos_do_mudo,
+            quedas_com_o_medidor_vistas: ola.estado.quedas_com_o_medidor,
             aviso_do_medidor: false,
             steam_aberta: (f64::NEG_INFINITY, false),
-        };
-        // O mouse ligado da última vez já começa ligado.
-        if aplicativo.mouse_ligado {
-            aplicativo.aplicar_mouse();
         }
-        Ok(aplicativo)
     }
 
-    /// Traz a janela de volta da bandeja.
-    fn mostrar_janela(&self, ctx: &egui::Context) {
-        self.janela_visivel.store(true, Ordering::Relaxed);
-        ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+    /// Traz a janela para a frente.
+    fn mostrar_janela(ctx: &egui::Context) {
         ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
         ctx.send_viewport_cmd(ViewportCommand::Focus);
         ctx.request_repaint();
     }
 
-    /// Esconde a janela; o aplicativo segue na bandeja.
-    fn esconder_janela(&self, ctx: &egui::Context) {
-        self.janela_visivel.store(false, Ordering::Relaxed);
-        ctx.send_viewport_cmd(ViewportCommand::Visible(false));
-    }
-
-    /// Manda ao serviço o que o controle deve refletir.
+    /// Manda ao residente o que a pessoa escolheu, como está agora na tela.
+    /// Ele aplica no controle e guarda.
     fn aplicar(&self) {
-        self.servico.enviar(Comando::Aplicar(self.desejado));
+        let agora = (self.ajustes_agora(), self.desejado.medidor_de_voz);
+        self.enviados.set(agora);
+        self.ligacao.enviar(ParaOResidente::Aplicar(Escolhido {
+            ajustes: agora.0,
+            medidor_de_voz: agora.1,
+            // Até onde o que vai aqui já conta com o que o controle fez por
+            // conta própria.
+            apertos_do_mudo: self.apertos_do_mudo_vistos,
+            quedas_com_o_medidor: self.quedas_com_o_medidor_vistas,
+        }));
     }
 
-    /// Acompanha o botão de mudo do controle. O serviço já trocou o mudo e
-    /// a luz na hora; aqui a interface troca o seu lado, para mostrar e
-    /// guardar, e confirma com o serviço.
+    /// Manda ao residente o que mudou e ainda não foi: o tema, por exemplo,
+    /// que muda sem passar por [`Aplicativo::aplicar`].
+    fn aplicar_o_que_mudou(&self) {
+        if self.enviados.get() != (self.ajustes_agora(), self.desejado.medidor_de_voz) {
+            self.aplicar();
+        }
+    }
+
     /// Acompanha as quedas do controle com o medidor de voz ligado: o
     /// serviço já desligou o medidor; aqui a chave da interface desliga junto
     /// e o aviso aparece.
-    fn acompanhar_o_medidor(&mut self) {
-        let quedas = self.servico.estado().quedas_com_o_medidor;
+    fn acompanhar_o_medidor(&mut self, estado: &Estado) {
+        let quedas = estado.quedas_com_o_medidor;
         if quedas != self.quedas_com_o_medidor_vistas {
             self.quedas_com_o_medidor_vistas = quedas;
             self.desejado.medidor_de_voz = false;
@@ -430,13 +344,15 @@ impl Aplicativo {
         }
     }
 
-    fn acompanhar_o_mudo(&mut self) {
-        let apertos = self.servico.estado().apertos_do_mudo;
+    /// Acompanha o botão de mudo do controle. O serviço já trocou o mudo e a
+    /// luz na hora, e o residente já pôs a troca nos ajustes; aqui a
+    /// interface troca o seu lado, para mostrar.
+    fn acompanhar_o_mudo(&mut self, estado: &Estado) {
+        let apertos = estado.apertos_do_mudo;
         let novos = apertos.wrapping_sub(self.apertos_do_mudo_vistos);
         self.apertos_do_mudo_vistos = apertos;
         if novos % 2 == 1 {
             self.desejado.microfone_no_mudo = !self.desejado.microfone_no_mudo;
-            self.aplicar();
         }
     }
 
@@ -456,38 +372,9 @@ impl Aplicativo {
         }
     }
 
-    /// Grava os ajustes que mudaram, meio segundo depois da primeira mudança
-    /// ainda não gravada. Na demonstração, nada é gravado. Ao fechar, o
-    /// [`eframe::App::on_exit`] grava o que faltar.
-    fn guardar_quando_mudar(&mut self, ctx: &egui::Context) {
-        const ESPERA: f64 = 0.5;
-        if self.demonstracao {
-            return;
-        }
-        let ajustes = self.ajustes_agora();
-        if ajustes == self.guardados {
-            self.gravar_em = None;
-            return;
-        }
-        let agora = ctx.input(|i| i.time);
-        let quando = *self.gravar_em.get_or_insert(agora + ESPERA);
-        if agora >= quando {
-            self.aviso_dos_ajustes = ajustes.gravar().err();
-            // Mesmo com erro, não insiste a cada quadro: tenta de novo na
-            // próxima mudança.
-            self.guardados = ajustes;
-            self.gravar_em = None;
-        } else {
-            ctx.request_repaint_after(Duration::from_secs_f64(quando - agora));
-        }
-    }
-
-    /// Manda ao serviço o estado do mouse.
+    /// Manda ao residente o estado do mouse, junto com o resto.
     fn aplicar_mouse(&self) {
-        self.servico.enviar(Comando::Mouse {
-            ligado: self.mouse_ligado,
-            ajustes: self.ajustes_do_mouse,
-        });
+        self.aplicar();
     }
 
     /// Cor da barra de luz agora, como o controle mostra. Pede o próximo
@@ -666,13 +553,6 @@ fn situacao(ui: &mut egui::Ui, estado: &Estado) {
         });
 }
 
-const fn nome_do_transporte(transporte: Transporte) -> &'static str {
-    match transporte {
-        Transporte::Usb => "USB",
-        Transporte::Bluetooth => "Bluetooth",
-    }
-}
-
 const fn nome_do_estado_da_bateria(estado: EstadoDaBateria) -> &'static str {
     match estado {
         EstadoDaBateria::Descarregando => "em uso",
@@ -708,83 +588,63 @@ fn estilo_da_rolagem(a_vista: f32) -> egui::style::ScrollStyle {
     }
 }
 
-/// Se há controle e a dica do ícone da bandeja.
-fn situacao_na_bandeja(estado: &Estado) -> (bool, String) {
-    match &estado.conexao {
-        Conexao::Conectado(aparelho) => {
-            let como = if aparelho.imaginario {
-                "demonstração".to_owned()
-            } else {
-                format!("por {}", nome_do_transporte(aparelho.transporte))
-            };
-            let bateria = estado
-                .entrada
-                .as_ref()
-                .map(|e| format!(", bateria {}%", e.bateria.percentual.min(100)))
-                .unwrap_or_default();
-            (true, format!("DSR\n{} ({como}){bateria}", aparelho.nome))
-        }
-        Conexao::Procurando => (false, "DSR\nProcurando o controle".to_owned()),
-        Conexao::SemHid(_) => (false, "DSR\nSem acesso ao controle".to_owned()),
-    }
-}
-
 impl eframe::App for Aplicativo {
-    /// Roda sempre, até com a janela escondida: atende a bandeja e as outras
-    /// cópias do aplicativo, e troca o fechar da janela por esconder.
+    /// Roda a cada volta, até com a janela minimizada: atende os recados do
+    /// residente, acompanha o controle e manda o que a pessoa mudou.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // O eframe mostra a janela depois do primeiro quadro, sem perguntar.
-        // Na bandeja, ela nasce com um pixel e sem moldura (ver [`janela`]),
-        // então ninguém a vê; aqui ela se esconde e ganha o tamanho de verdade.
-        if std::mem::take(&mut self.primeiro_quadro) {
-            if !self.janela_visivel.load(Ordering::Relaxed) {
-                ctx.send_viewport_cmd(ViewportCommand::Visible(false));
-            }
-            if self.nasceu_minuscula {
-                arrumar_a_janela(ctx);
-            }
+        // A janela abre porque a pessoa pediu: ela vem para a frente, mesmo
+        // quando quem a abriu foi o residente, que está em segundo plano. O
+        // eframe só a mostra depois do primeiro quadro, e antes disso o
+        // sistema não a traz; por isso é na segunda volta.
+        match self.voltas {
+            0 => ctx.request_repaint(),
+            1 => ctx.send_viewport_cmd(ViewportCommand::Focus),
+            _ => {}
         }
-        while let Ok(pedido) = self.pedidos.try_recv() {
-            match pedido {
-                Pedido::Abrir => self.mostrar_janela(ctx),
-                Pedido::Sair => {
-                    self.saindo = true;
+        self.voltas = self.voltas.saturating_add(1).min(2);
+
+        while let Some(recado) = self.ligacao.recado() {
+            match recado {
+                Recado::Mostrar => Self::mostrar_janela(ctx),
+                Recado::AvisoDosAjustes(aviso) => self.aviso_dos_ajustes = aviso,
+                // O residente está encerrando, ou sumiu: ele não precisa
+                // saber que a janela fecha.
+                Recado::Fechar => {
+                    self.fechando = true;
                     ctx.send_viewport_cmd(ViewportCommand::Close);
                     ctx.request_repaint();
                 }
             }
         }
-        if self.bandeja.is_some()
-            && self.manter_na_bandeja
-            && !self.saindo
-            && ctx.input(|i| i.viewport().close_requested())
+        // Fechar a janela encerra este processo, e o residente fica na
+        // bandeja. Com a chave "manter na bandeja" desligada, fechar encerra
+        // o aplicativo inteiro: o residente é avisado. Sem ícone na bandeja,
+        // ele encerra por conta própria quando a janela fecha.
+        if ctx.input(|i| i.viewport().close_requested())
+            && !std::mem::replace(&mut self.fechando, true)
         {
-            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-            self.esconder_janela(ctx);
+            self.aplicar_o_que_mudou();
+            if !self.manter_na_bandeja {
+                self.ligacao.enviar(ParaOResidente::Encerrar);
+            }
         }
-        self.acompanhar_o_mudo();
-        self.acompanhar_o_medidor();
-        if let Some(bandeja) = &mut self.bandeja {
-            let (conectado, dica) = situacao_na_bandeja(&self.servico.estado());
-            bandeja.mostrar(conectado, &dica);
-        }
-        self.guardar_quando_mudar(ctx);
-        // Minimizada, a janela também não é desenhada: as teclas do controle
-        // não precisam acordá-la.
+        let estado = self.ligacao.estado();
+        self.acompanhar_o_mudo(&estado);
+        self.acompanhar_o_medidor(&estado);
+        self.aplicar_o_que_mudou();
+        // Minimizada, a janela não é desenhada: as teclas do controle não
+        // precisam acordá-la, e o residente fica sabendo.
         let minimizada = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
-        self.a_vista.store(
-            self.janela_visivel.load(Ordering::Relaxed) && !minimizada,
-            Ordering::Relaxed,
-        );
+        self.ligacao.avisar_a_vista(!minimizada);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        // Escondida, a janela não é desenhada. No Windows o eframe não sabe
-        // que ela está escondida e seguiria desenhando o controle em 3D.
-        if !self.janela_visivel.load(Ordering::Relaxed) {
-            return;
-        }
-        let estado = self.servico.estado();
+        // Cada quadro desenhado pede ao residente o estado mais novo. A
+        // resposta chega logo depois e vale para o quadro seguinte: é assim
+        // que os sensores e o medidor de voz, que mudam sem aviso, andam na
+        // tela. Parada, a janela não pede nada.
+        self.ligacao.enviar(ParaOResidente::Quadro);
+        let estado = self.ligacao.estado();
         let agora = ui.input(|i| i.time);
         self.acompanhar(&estado, agora);
         // Com o controle em uso e a janela em foco, cada quadro da tela: o
@@ -851,11 +711,8 @@ impl eframe::App for Aplicativo {
     }
 
     fn on_exit(&mut self) {
-        // O que mudou no último meio segundo ainda não foi gravado.
-        if !self.demonstracao && self.ajustes_agora() != self.guardados {
-            self.aviso_dos_ajustes = self.ajustes_agora().gravar().err();
-        }
-        self.servico.encerrar();
+        // O que mudou no último quadro ainda pode não ter ido.
+        self.aplicar_o_que_mudou();
     }
 }
 

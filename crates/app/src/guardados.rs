@@ -7,8 +7,12 @@
 //! valor inválido é ignorado e vale o padrão daquele ajuste; assim um
 //! arquivo de uma versão mais nova ou mais velha nunca impede a abertura.
 //!
+//! Quem lê e grava o arquivo é o residente ([`crate::residente`]), e só ele.
+//! A interface recebe os ajustes pelo canal ([`crate::canal`]), no mesmo
+//! texto do arquivo, e manda de volta o que a pessoa muda.
+//!
 //! O controle não guarda nada disso: a cada conexão o serviço manda de novo
-//! tudo o que a interface pediu.
+//! tudo o que foi pedido.
 
 use std::fs;
 use std::io::ErrorKind;
@@ -18,8 +22,8 @@ use std::str::FromStr;
 use ds_nucleo::saida::{Cor, SaidaDeAudio};
 use ds_nucleo::toque::{Ajustes, SENSIBILIDADE_MAXIMA, SENSIBILIDADE_MINIMA};
 
-use super::gatilhos::{EscolhaDeGatilho, TipoDeEfeito};
 use crate::controle_virtual::ParaJogos;
+use crate::gatilhos::{EscolhaDeGatilho, TipoDeEfeito};
 use crate::luz::{EfeitoDeLuz, Luz};
 use crate::servico::{Audio, Desejado, SomDoPc};
 use crate::som_do_pc::VOLUME_MAXIMO;

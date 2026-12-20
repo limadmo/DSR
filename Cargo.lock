@@ -921,6 +921,7 @@ dependencies = [
  "opus",
  "tray-icon",
  "windows-registry",
+ "winit",
 ]
 
 [[package]]

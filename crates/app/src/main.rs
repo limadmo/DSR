@@ -1,25 +1,34 @@
 //! Aplicativo do DSR: mostra o DualSense, ajusta luz, gatilhos e
 //! áudio, e faz o touchpad virar mouse.
 //!
-//! Camadas: [`servico`] fala com o controle numa thread própria, por meio de
-//! `ds-hid` e `ds-nucleo`; [`interface`] desenha a janela com o egui e só
-//! troca mensagens com o serviço; [`ponteiro`] entrega o mouse ao sistema.
+//! O mesmo executável roda em dois processos (issue 51):
+//!
+//! - o residente ([`residente`]) é o que a pessoa abre e o que começa com o
+//!   sistema. Fica sempre ligado: cuida do controle ([`servico`]), guarda os
+//!   ajustes ([`guardados`]), mora na bandeja ([`bandeja`]) e garante uma
+//!   cópia só por vez ([`instancia`]). Não desenha nada;
+//! - a interface ([`interface`]) é a janela, com o egui. O residente a abre
+//!   quando pedem, com o argumento [`residente::MODO_INTERFACE`], e ela
+//!   termina quando a janela fecha.
+//!
+//! Os dois conversam pelo [`canal`]. Abrir o aplicativo de novo traz a janela
+//! da cópia que já está rodando, e `--sair` encerra essa cópia.
+//!
 //! O código é um só para Windows, Linux e macOS; o que cada sistema faz do seu
 //! jeito fica em [`sistema`] (issue 50).
-//!
-//! O aplicativo mora na bandeja do sistema ([`bandeja`]) e roda uma cópia só
-//! por vez ([`instancia`]): abri-lo de novo traz a janela da cópia que já está
-//! rodando, e `--sair` encerra essa cópia.
 
 // Na versão final, sem a janela preta do terminal no Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod bandeja;
+mod canal;
 mod controle3d;
 mod controle_virtual;
 mod demonstracao;
 mod desenho;
 mod dualsense;
+mod gatilhos;
+mod guardados;
 mod icones;
 mod inicio;
 mod instancia;
@@ -27,6 +36,7 @@ mod interface;
 mod luz;
 mod ponteiro;
 mod preferencias;
+mod residente;
 mod sensores;
 mod servico;
 mod sistema;
@@ -34,48 +44,85 @@ mod som_do_pc;
 mod tema;
 mod video;
 
-use std::net::TcpListener;
+use std::process::ExitCode;
 
 use bandeja::Pedido;
+use canal::Ola;
+use interface::Ligacao;
 
-fn main() -> eframe::Result {
+/// Quantas vezes procurar a cópia que tem a porta antes de desistir dela.
+const TENTATIVAS_DE_AVISAR: u32 = 3;
+
+fn main() -> ExitCode {
     let argumentos: Vec<String> = std::env::args().skip(1).collect();
+    let resultado = if argumentos.iter().any(|a| a == residente::MODO_INTERFACE) {
+        abrir_a_interface(&argumentos)
+    } else {
+        ficar_residente(&argumentos)
+    };
+    match resultado {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(erro) => {
+            eprintln!("dsr: {erro}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// O processo que a pessoa abre: entrega o pedido à cópia que já está
+/// rodando ou, sem ela, vira o residente.
+fn ficar_residente(argumentos: &[String]) -> Result<(), String> {
     let pedido = if argumentos.iter().any(|a| a == "--sair") {
         Pedido::Sair
     } else {
         Pedido::Abrir
     };
-    // Já há uma cópia rodando: ela atende o pedido e esta termina. Sem cópia
-    // rodando, não há o que encerrar.
-    if instancia::avisar_a_aberta(pedido) || pedido == Pedido::Sair {
+    // Encerrar é com a cópia que está rodando; sem ela, não há o que fazer.
+    if pedido == Pedido::Sair {
+        instancia::avisar_a_aberta(pedido);
         return Ok(());
     }
-    // A porta ocupada pode ser de outra cópia que abriu neste mesmo instante.
-    let mut escuta = instancia::escutar();
-    if escuta.is_none() && instancia::avisar_a_aberta(pedido) {
-        return Ok(());
+    // Quem consegue a porta é a primeira cópia, e segue sem esperar por
+    // ninguém: procurar antes uma cópia que não existe custava quase meio
+    // segundo a cada abertura.
+    let escuta = instancia::escutar();
+    if escuta.is_none() {
+        // A porta tem dono: é a cópia que está rodando, e ela atende o pedido.
+        // Se acabou de abrir, pode ainda não estar atendendo: vale insistir.
+        for _ in 0..TENTATIVAS_DE_AVISAR {
+            if instancia::avisar_a_aberta(pedido) {
+                return Ok(());
+            }
+        }
+        // Ninguém atendeu: a porta é de outro programa. Esta cópia segue
+        // sozinha, sem ter como ser achada pelas próximas.
     }
+    residente::rodar(argumentos, escuta)
+}
 
+/// O processo da janela, aberto pelo residente.
+fn abrir_a_interface(argumentos: &[String]) -> Result<(), String> {
+    let mut ligacao = Some(Ligacao::com_o_residente()?);
     // A janela tenta primeiro só com a API de vídeo do sistema; se a placa
     // não atender por ela, abre de novo com o padrão do eframe.
     let mut resultado = Ok(());
     for tentativa in video::tentativas() {
-        resultado = abrir(&argumentos, &mut escuta, &tentativa);
+        resultado = abrir(argumentos, &mut ligacao, &tentativa);
         if !video::vale_outra(&tentativa, &resultado) {
             break;
         }
     }
-    resultado
+    resultado.map_err(|e| format!("a janela não abriu: {e}"))
 }
 
-/// Abre a janela e roda o aplicativo até ele encerrar.
+/// Abre a janela e a mantém até ela fechar.
 fn abrir(
     argumentos: &[String],
-    escuta: &mut Option<TcpListener>,
+    ligacao: &mut Option<(Ligacao, Ola)>,
     tentativa: &video::Tentativa,
 ) -> eframe::Result {
     let opcoes = eframe::NativeOptions {
-        viewport: interface::janela(argumentos),
+        viewport: interface::janela(),
         centered: true,
         wgpu_options: tentativa.configuracao.clone(),
         ..Default::default()
@@ -85,13 +132,14 @@ fn abrir(
         opcoes,
         Box::new(move |cc| {
             tentativa.conferir(cc)?;
-            // A porta da cópia única só passa adiante depois que a placa de
-            // vídeo serviu: numa segunda tentativa ela ainda está aqui.
+            // A ligação só passa adiante depois que a placa de vídeo serviu:
+            // numa segunda tentativa ela ainda está aqui.
+            let (ligacao, ola) = ligacao
+                .take()
+                .ok_or("a ligação com o DSR já foi usada por outra janela")?;
             Ok(Box::new(interface::Aplicativo::novo(
-                cc,
-                argumentos,
-                escuta.take(),
-            )?))
+                cc, argumentos, ligacao, ola,
+            )))
         }),
     )
 }
