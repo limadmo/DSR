@@ -1,12 +1,12 @@
-# PS5-REVENGE
+# DSR
 
 **Tudo o que o controle do PS5 sabe fazer, no seu PC.**
 
 <p align="center">
-  <img src="docs/imagens/controle.png" alt="Aba Controle do PS5-REVENGE: o DualSense em 3D, com atalhos para luz, gatilhos, touchpad e bateria" width="900">
+  <img src="docs/imagens/controle.png" alt="Aba Controle do DSR: o DualSense em 3D, com atalhos para luz, gatilhos, touchpad e bateria" width="900">
 </p>
 
-O DualSense tem luz, gatilhos que resistem ao dedo, touchpad, giroscópio, alto-falante e microfone. No PC, quase nada disso aparece. O PS5-REVENGE é um aplicativo que liga esses recursos e deixa você ajustar cada um, com o controle na tela em 3D mexendo junto com o que você aperta.
+O DualSense tem luz, gatilhos que resistem ao dedo, touchpad, giroscópio, alto-falante e microfone. No PC, quase nada disso aparece. O DSR é um aplicativo que liga esses recursos e deixa você ajustar cada um, com o controle na tela em 3D mexendo junto com o que você aperta.
 
 Feito em Rust, para Windows, Linux e macOS.
 
@@ -74,7 +74,7 @@ Seguir o sistema, claro, escuro, estilo PS5 e estilo Xbox.
 O modo demonstração abre o aplicativo com um controle imaginário, que aperta as teclas sozinho. Nada do sistema é tocado. Todas as imagens desta página foram tiradas assim.
 
 ```
-ps5-revenge --demonstracao --janela
+dsr --demonstracao --janela
 ```
 
 ## Controle para os jogos
@@ -120,14 +120,14 @@ Depois, na pasta do projeto:
 cargo build --release
 ```
 
-O aplicativo fica em `target/release/ps5-revenge` (`ps5-revenge.exe` no Windows).
+O aplicativo fica em `target/release/dsr` (`dsr.exe` no Windows).
 
 ## Como usar
 
 Ligue o DualSense ao PC pelo Bluetooth e abra o aplicativo:
 
 ```
-ps5-revenge --janela
+dsr --janela
 ```
 
 Sem opção nenhuma, ele abre direto na bandeja do sistema. Opções:
@@ -140,7 +140,7 @@ Sem opção nenhuma, ele abre direto na bandeja do sistema. Opções:
 | `--demonstracao` | Usa um controle imaginário; nada do sistema é tocado. |
 | `--sair` | Fecha a cópia que já está aberta. |
 
-Os ajustes ficam em `ajustes.txt`, na pasta de configuração do usuário (`%APPDATA%\PS5-REVENGE` no Windows).
+Os ajustes ficam em `ajustes.txt`, na pasta de configuração do usuário (`%APPDATA%\DSR` no Windows).
 
 ## Para quem desenvolve
 
@@ -152,7 +152,7 @@ Os ajustes ficam em `ajustes.txt`, na pasta de configuração do usuário (`%APP
 | `crates/hid` (`ds-hid`) | Acha, abre e conversa com o controle pelo HID do sistema, em modo usuário. |
 | `crates/usbip` (`ds-usbip`) | O protocolo USB/IP do lado do servidor. Não sabe nada do DualSense. |
 | `crates/virtual` (`ds-virtual`) | Os controles USB virtuais servidos por USB/IP: o Xbox 360 com fio e o DualSense de cabo. |
-| `crates/app` (`ds-app`) | O aplicativo (`ps5-revenge`), feito com `egui`. |
+| `crates/app` (`ds-app`) | O aplicativo (`dsr`), feito com `egui`. |
 | `crates/sonda` (`ds-sonda`) | Programa de teste que confere o núcleo contra um controle real. |
 
 As decisões de arquitetura estão em `CLAUDE.md` e nas issues do repositório.

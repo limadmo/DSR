@@ -211,7 +211,7 @@ impl Tema {
 }
 
 fn id_da_paleta(escura: bool) -> Id {
-    Id::unique(("ps5-revenge-paleta", escura))
+    Id::unique(("dsr-paleta", escura))
 }
 
 /// Aplica o tema: monta os estilos claro e escuro e escolhe o modo.

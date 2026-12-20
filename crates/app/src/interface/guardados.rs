@@ -149,7 +149,7 @@ impl Guardados {
     /// O arquivo em texto.
     pub fn para_texto(&self) -> String {
         let mut linhas = vec![
-            "# PS5-REVENGE: ajustes guardados entre aberturas.".to_owned(),
+            "# DSR: ajustes guardados entre aberturas.".to_owned(),
             "# Uma linha \"chave = valor\" por ajuste. O aplicativo regrava este arquivo."
                 .to_owned(),
             format!("tema = {}", nome(&TEMAS, self.tema)),
@@ -482,7 +482,7 @@ mod testes {
             }
         }
         let pasta = PastaDeTeste(
-            std::env::temp_dir().join(format!("ps5-revenge-teste-ajustes-{}", std::process::id())),
+            std::env::temp_dir().join(format!("dsr-teste-ajustes-{}", std::process::id())),
         );
         assert_eq!(ler_de(&pasta.0), Ok(Guardados::default()));
         let g = mexidos();

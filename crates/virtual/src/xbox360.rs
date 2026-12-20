@@ -65,7 +65,7 @@ const CONFIGURACAO: [u8; 49] = [
 const DESCRITORES: Descritores = Descritores {
     aparelho: &APARELHO,
     configuracao: &CONFIGURACAO,
-    textos: &["PS5-REVENGE", "Controller", "PS5R0001"],
+    textos: &["DSR", "Controller", "DSR00001"],
     relatorios_hid: &[],
 };
 
@@ -316,7 +316,7 @@ impl Xbox360 {
 impl AparelhoVirtual for Xbox360 {
     fn aparelho(&self) -> Aparelho {
         Aparelho {
-            caminho: "/ps5-revenge/xbox360".to_owned(),
+            caminho: "/dsr/xbox360".to_owned(),
             busid: BUSID.to_owned(),
             barramento: 1,
             numero: 2,

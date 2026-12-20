@@ -99,8 +99,8 @@ fn comeca_na_bandeja(argumentos: &[String]) -> bool {
 /// ganha moldura, tamanho e posição ([`arrumar_a_janela`]).
 pub fn janela(argumentos: &[String]) -> egui::ViewportBuilder {
     let janela = egui::ViewportBuilder::default()
-        .with_title("PS5-REVENGE")
-        .with_app_id("ps5-revenge")
+        .with_title("DSR")
+        .with_app_id("dsr")
         .with_icon(Arc::new(crate::bandeja::icone_da_janela()));
     if comeca_na_bandeja(argumentos) {
         janela
@@ -277,12 +277,15 @@ impl Aplicativo {
         escuta: Option<TcpListener>,
     ) -> std::io::Result<Self> {
         let demonstracao = argumentos.iter().any(|a| a == "--demonstracao");
-        // Os ajustes da última vez (issue 26). Na demonstração, nada é lido.
+        // Os ajustes da última vez (issue 26). Antes de ler, traz o que ficou
+        // guardado com o nome antigo do aplicativo (issue 48). Na demonstração,
+        // nada é lido nem trazido.
         let (guardados, aviso_dos_ajustes) = if demonstracao {
             (Guardados::default(), None)
         } else {
+            let aviso_do_nome_antigo = inicio::trazer_do_nome_antigo().err();
             match Guardados::ler() {
-                Ok(guardados) => (guardados, None),
+                Ok(guardados) => (guardados, aviso_do_nome_antigo),
                 Err(erro) => (Guardados::default(), Some(erro)),
             }
         };
@@ -546,17 +549,17 @@ impl Aplicativo {
             0.35,
         );
         let galeria =
-            pintor.layout_no_wrap("PS5".to_owned(), FontId::proportional(24.0), p.destaque);
-        let largura_do_ps5 = galeria.size().x;
+            pintor.layout_no_wrap("DS".to_owned(), FontId::proportional(24.0), p.destaque);
+        let largura_do_ds = galeria.size().x;
         pintor.galley(
             pos2(rect.left() + 6.0, rect.center().y - galeria.size().y / 2.0),
             galeria,
             p.destaque,
         );
         pintor.text(
-            pos2(rect.left() + 8.0 + largura_do_ps5, rect.center().y),
+            pos2(rect.left() + 8.0 + largura_do_ds, rect.center().y),
             Align2::LEFT_CENTER,
-            "REVENGE",
+            "R",
             FontId::proportional(24.0),
             p.texto,
         );
@@ -719,13 +722,10 @@ fn situacao_na_bandeja(estado: &Estado) -> (bool, String) {
                 .as_ref()
                 .map(|e| format!(", bateria {}%", e.bateria.percentual.min(100)))
                 .unwrap_or_default();
-            (
-                true,
-                format!("PS5-REVENGE\n{} ({como}){bateria}", aparelho.nome),
-            )
+            (true, format!("DSR\n{} ({como}){bateria}", aparelho.nome))
         }
-        Conexao::Procurando => (false, "PS5-REVENGE\nProcurando o controle".to_owned()),
-        Conexao::SemHid(_) => (false, "PS5-REVENGE\nSem acesso ao controle".to_owned()),
+        Conexao::Procurando => (false, "DSR\nProcurando o controle".to_owned()),
+        Conexao::SemHid(_) => (false, "DSR\nSem acesso ao controle".to_owned()),
     }
 }
 

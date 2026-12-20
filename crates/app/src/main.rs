@@ -1,4 +1,4 @@
-//! Aplicativo do PS5-REVENGE: mostra o DualSense, ajusta luz, gatilhos e
+//! Aplicativo do DSR: mostra o DualSense, ajusta luz, gatilhos e
 //! áudio, e faz o touchpad virar mouse.
 //!
 //! Camadas: [`servico`] fala com o controle numa thread própria, por meio de
@@ -81,7 +81,7 @@ fn abrir(
         ..Default::default()
     };
     eframe::run_native(
-        "PS5-REVENGE",
+        "DSR",
         opcoes,
         Box::new(move |cc| {
             tentativa.conferir(cc)?;
