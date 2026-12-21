@@ -143,20 +143,28 @@ pub fn janela() -> egui::ViewportBuilder {
 }
 
 /// As telas da janela.
+///
+/// A organização (dono, 21/12/2026, issue 56): o Início tem quatro menus, e
+/// cada tela mora num só. Controle é o que muda no aparelho; Mouse e teclado
+/// é usar o computador do sofá; Jogos é o que o jogo enxerga; Aplicativo é o
+/// DSR em si. Nenhuma tela leva a outra de outro menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Pagina {
-    /// A central do controle, por onde se começa.
+    /// Os quatro menus, por onde se começa.
     Inicio,
-    /// Todos os ajustes, por categoria.
-    Ajustes,
-    /// O menu rápido.
+    /// Menu: o que se ajusta no controle.
+    MenuControle,
+    /// Menu: usar o computador pelo controle.
+    MenuPc,
+    /// Menu: o DSR em si.
+    MenuAplicativo,
+    /// O menu rápido, que abre com □ de qualquer tela.
     Atalhos,
     /// O que os jogos reconhecem.
     Jogar,
-    /// Ideias em teste.
-    Laboratorio,
     /// Teclado na tela.
     Teclado,
+    /// Testar teclas e vibração.
     Controle,
     Luz,
     Gatilhos,
@@ -169,12 +177,13 @@ enum Pagina {
 }
 
 impl Pagina {
-    const TODAS: [Self; 15] = [
+    const TODAS: [Self; 16] = [
         Self::Inicio,
-        Self::Ajustes,
+        Self::MenuControle,
+        Self::MenuPc,
+        Self::MenuAplicativo,
         Self::Atalhos,
         Self::Jogar,
-        Self::Laboratorio,
         Self::Teclado,
         Self::Controle,
         Self::Luz,
@@ -187,72 +196,84 @@ impl Pagina {
         Self::Sobre,
     ];
 
-    /// As que aparecem em "Todos os ajustes", na ordem da tela.
-    const DOS_AJUSTES: [Self; 11] = [
-        Self::Controle,
-        Self::Touchpad,
+    /// Os menus do Início, na ordem da tela.
+    const DO_INICIO: [Self; 4] = [
+        Self::MenuControle,
+        Self::MenuPc,
         Self::Jogar,
-        Self::Luz,
-        Self::Gatilhos,
-        Self::Sensores,
-        Self::Audio,
-        Self::Temas,
-        Self::Configuracoes,
-        Self::Sobre,
-        Self::Laboratorio,
+        Self::MenuAplicativo,
     ];
+
+    /// As telas de dentro de um menu, na ordem em que aparecem nele.
+    const fn telas(self) -> &'static [Self] {
+        match self {
+            Self::MenuControle => &[
+                Self::Luz,
+                Self::Gatilhos,
+                Self::Audio,
+                Self::Sensores,
+                Self::Controle,
+            ],
+            Self::MenuPc => &[Self::Touchpad, Self::Teclado],
+            Self::MenuAplicativo => &[Self::Temas, Self::Configuracoes, Self::Sobre],
+            _ => &[],
+        }
+    }
 
     const fn icone(self) -> Icone {
         match self {
-            Self::Inicio | Self::Controle | Self::Jogar => Icone::Controle,
+            Self::Inicio | Self::MenuControle | Self::Controle | Self::Jogar => Icone::Controle,
             Self::Luz => Icone::Luz,
             Self::Gatilhos => Icone::Gatilhos,
-            Self::Atalhos | Self::Touchpad | Self::Teclado => Icone::Touchpad,
-            Self::Sensores | Self::Laboratorio => Icone::Sensores,
+            Self::MenuPc | Self::Atalhos | Self::Touchpad | Self::Teclado => Icone::Touchpad,
+            Self::Sensores => Icone::Sensores,
             Self::Audio => Icone::Audio,
             Self::Temas => Icone::Temas,
-            Self::Ajustes | Self::Configuracoes => Icone::Configuracoes,
+            Self::MenuAplicativo | Self::Configuracoes => Icone::Configuracoes,
             Self::Sobre => Icone::Sobre,
         }
     }
 
+    /// O nome da tela: o mesmo no botão que leva a ela e no título dela.
     const fn nome(self) -> &'static str {
         match self {
             Self::Inicio => "Início",
-            Self::Ajustes => "Ajustes",
-            Self::Atalhos => "Atalhos",
-            Self::Jogar => "Jogar",
-            Self::Laboratorio => "Laboratório",
-            Self::Teclado => "Teclado",
-            Self::Controle => "Controle",
+            Self::MenuControle => "Controle",
+            Self::MenuPc => "Mouse e teclado",
+            Self::MenuAplicativo => "Aplicativo",
+            Self::Atalhos => "Menu rápido",
+            Self::Jogar => "Jogos",
+            Self::Teclado => "Teclado na tela",
+            Self::Controle => "Testar o controle",
             Self::Luz => "Luz",
             Self::Gatilhos => "Gatilhos",
-            Self::Touchpad => "Touchpad",
-            Self::Sensores => "Sensores",
-            Self::Audio => "Áudio",
+            Self::Touchpad => "Mouse pelo touchpad",
+            Self::Sensores => "Movimento",
+            Self::Audio => "Som",
             Self::Temas => "Aparência",
-            Self::Configuracoes => "Configurações",
+            Self::Configuracoes => "Sistema",
             Self::Sobre => "Sobre",
         }
     }
 
-    /// O que há na página, numa linha, para "Todos os ajustes".
+    /// O que há na tela, numa linha, para o botão que leva a ela.
     const fn descricao(self) -> &'static str {
         match self {
-            Self::Inicio => "A central do controle",
-            Self::Ajustes => "Luz, gatilhos, áudio e sistema",
-            Self::Atalhos => "Atalhos sem sair do sofá",
+            Self::Inicio => "Os quatro menus",
+            Self::MenuControle => "Luz, gatilhos, som, movimento e teste",
+            Self::MenuPc => "Usar o computador do sofá",
+            Self::MenuAplicativo => "Aparência, sistema e sobre o DSR",
+            Self::Atalhos => "Mouse, microfone e janela",
             Self::Jogar => "O que o jogo reconhece",
-            Self::Laboratorio => "Ideias em teste",
-            Self::Teclado => "Escrever sem teclado",
+            Self::Teclado => "Escrever com o controle e copiar",
             Self::Controle => "Teclas, vibração e bateria",
-            Self::Luz => "Barra de luz e LEDs",
+            Self::Luz => "Cor, brilho, efeito e LEDs",
             Self::Gatilhos => "Resistência de L2 e R2",
-            Self::Touchpad => "Mouse e gestos",
-            Self::Sensores => "Movimento e ajuste de zero",
-            Self::Audio => "Som e microfone",
+            Self::Touchpad => "Ponteiro, clique e rolagem",
+            Self::Sensores => "Giroscópio, acelerômetro e zero",
+            Self::Audio => "Microfone, fone e alto-falante",
             Self::Temas => "TV ou mesa, e as cores",
-            Self::Configuracoes => "Começo com o sistema e bandeja",
+            Self::Configuracoes => "Começar com o sistema e bandeja",
             Self::Sobre => "Versão e o que vem por aí",
         }
     }
@@ -867,7 +888,8 @@ impl Aplicativo {
                 {
                     self.comandos.push(Comando::Inicio);
                 }
-                if desenho::lembrete_de_tecla(ui, TeclaDeFace::Quadrado, "Atalhos", true).clicked()
+                if desenho::lembrete_de_tecla(ui, TeclaDeFace::Quadrado, "Menu rápido", true)
+                    .clicked()
                 {
                     self.comandos.push(Comando::Atalhos);
                 }
@@ -1246,10 +1268,11 @@ impl eframe::App for Aplicativo {
                         ui.set_max_width(ui.available_width().min(LARGURA_DO_CONTEUDO));
                         match self.pagina {
                             Pagina::Inicio => self.pagina_inicio(ui, &estado),
-                            Pagina::Ajustes => self.pagina_ajustes(ui),
+                            Pagina::MenuControle | Pagina::MenuPc | Pagina::MenuAplicativo => {
+                                self.pagina_menu(ui);
+                            }
                             Pagina::Atalhos => self.pagina_atalhos(ui, &estado),
                             Pagina::Jogar => self.pagina_jogar(ui, &estado),
-                            Pagina::Laboratorio => self.pagina_laboratorio(ui),
                             Pagina::Teclado => self.pagina_teclado(ui),
                             Pagina::Controle => self.pagina_controle(ui, &estado),
                             Pagina::Luz => self.pagina_luz(ui, &estado),
@@ -1429,8 +1452,22 @@ mod testes {
                 Some(pagina)
             );
         }
-        for pagina in Pagina::DOS_AJUSTES {
-            assert!(Pagina::TODAS.contains(&pagina));
+    }
+
+    #[test]
+    fn cada_tela_mora_num_menu_so() {
+        let menus = [Pagina::MenuControle, Pagina::MenuPc, Pagina::MenuAplicativo];
+        for pagina in Pagina::TODAS {
+            let quantos = menus
+                .iter()
+                .filter(|menu| menu.telas().contains(&pagina))
+                .count();
+            let solta = matches!(pagina, Pagina::Inicio | Pagina::Atalhos | Pagina::Jogar)
+                || menus.contains(&pagina);
+            assert_eq!(quantos, usize::from(!solta), "{pagina:?}");
+        }
+        for menu in Pagina::DO_INICIO {
+            assert!(menu == Pagina::Jogar || !menu.telas().is_empty());
         }
     }
 

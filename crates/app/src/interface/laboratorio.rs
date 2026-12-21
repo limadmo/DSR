@@ -1,12 +1,12 @@
-//! O laboratório: o teclado na tela (issue 56).
+//! O teclado na tela (issue 56).
 //!
-//! É uma ideia em teste, e a tela diz isso. O teclado escreve aqui dentro: o
+//! O teclado escreve aqui dentro: o
 //! texto só sai quando a pessoa manda copiar, e daí ela cola onde quiser.
 
 use eframe::egui::{self, RichText, Ui, vec2};
 
-use super::{Aplicativo, Pagina};
-use crate::desenho::{self, cartao, nota};
+use super::Aplicativo;
+use crate::desenho::{self, nota};
 use crate::tema;
 
 /// Maior tamanho do texto do teclado da tela, em letras.
@@ -52,45 +52,11 @@ fn visor(ui: &mut Ui, texto: &str, vazio: &str) {
 }
 
 impl Aplicativo {
-    /// As ideias em teste, e o que ainda está só no papel.
-    pub(super) fn pagina_laboratorio(&mut self, ui: &mut Ui) {
-        desenho::cabecalho(
-            ui,
-            "Laboratório",
-            "Ideias em teste para a sala. Podem mudar ou sair.",
-        );
-        let abrir = desenho::botao_grande(
-            ui,
-            Some(Pagina::Teclado.icone()),
-            "Teclado na TV",
-            "Escrever com o controle e copiar o texto",
-            false,
-            84.0,
-        )
-        .clicked();
-        ui.add_space(desenho::VAO_ENTRE_CARTOES);
-        cartao(ui, "Ainda no papel", |ui| {
-            for linha in [
-                "Menu rápido por cima do jogo. Hoje as teclas do controle só valem com a \
-                 janela do DSR na frente; para valer sobre o jogo é preciso reservar uma \
-                 combinação, e isso ainda não foi validado contra os jogos.",
-                "Botão PS para chamar o DSR de qualquer lugar.",
-                "Perfis por jogo e volta automática do mouse ao sair do jogo.",
-                "Microfone do controle no Windows.",
-            ] {
-                ui.label(format!("•  {linha}"));
-            }
-        });
-        if abrir {
-            self.ir_para(ui.ctx(), Pagina::Teclado);
-        }
-    }
-
     /// O teclado da tela: escreve aqui e copia para colar onde quiser.
     pub(super) fn pagina_teclado(&mut self, ui: &mut Ui) {
         desenho::cabecalho(
             ui,
-            "Teclado na TV",
+            "Teclado na tela",
             "Escreva com o direcional e a tecla xis. O texto fica aqui até você copiar.",
         );
         visor(ui, &self.texto, "Escreva com as teclas abaixo");

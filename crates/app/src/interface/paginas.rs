@@ -142,7 +142,7 @@ enum PedidoDaJanela {
 impl Aplicativo {
     /// A central do controle: por onde se começa, com "Usar o PC" em foco.
     pub(super) fn pagina_inicio(&mut self, ui: &mut Ui, estado: &Estado) {
-        desenho::cabecalho(ui, "O que você quer fazer?", "");
+        desenho::cabecalho(ui, "DSR", "");
         conectado(ui, estado);
         if let Some(aviso) = &self.aviso_da_bandeja {
             ui.colored_label(
@@ -156,74 +156,57 @@ impl Aplicativo {
         if ui.available_width() + 0.5 >= 2.0 * MENOR_COLUNA + espaco {
             ui.columns(2, |colunas| {
                 if let [esquerda, direita] = colunas {
-                    let do_mapa = self.mapa_do_controle(esquerda, estado);
-                    let das_acoes = self.acoes_do_inicio(direita);
-                    destino = das_acoes.or(do_mapa);
+                    self.mapa_do_controle(esquerda, estado);
+                    destino = self.acoes_do_inicio(direita);
                 }
             });
         } else {
             // Na janela estreita as ações vêm primeiro: são o que a pessoa
             // veio fazer.
-            let das_acoes = self.acoes_do_inicio(ui);
+            destino = self.acoes_do_inicio(ui);
             ui.add_space(desenho::VAO_ENTRE_CARTOES);
-            destino = das_acoes.or(self.mapa_do_controle(ui, estado));
+            self.mapa_do_controle(ui, estado);
         }
-        ui.add_space(desenho::VAO_ENTRE_CARTOES);
-        desenho::colunas_ou_empilhadas(ui, 3, 220.0, |coluna, indice| {
-            let (pagina, titulo) = match indice {
-                0 => (Pagina::Teclado, "Teclado na TV"),
-                1 => (Pagina::Controle, "Testar controle"),
-                _ => (Pagina::Atalhos, "Menu rápido"),
-            };
-            if desenho::botao_grande(coluna, None, titulo, pagina.descricao(), false, 76.0)
-                .clicked()
-            {
-                destino = Some(pagina);
-            }
-        });
         if let Some(pagina) = destino {
             self.ir_para(ui.ctx(), pagina);
         }
     }
 
-    /// As ações do início, uma embaixo da outra. Devolve a página escolhida.
+    /// Os quatro menus do início, um embaixo do outro. Devolve o escolhido.
     fn acoes_do_inicio(&mut self, ui: &mut Ui) -> Option<Pagina> {
         let mut destino = None;
         ui.spacing_mut().item_spacing.y = desenho::VAO_ENTRE_CARTOES;
-        let mouse = if self.mouse_ligado {
-            "Touchpad · Mouse ligado"
-        } else {
-            "Touchpad · Mouse desligado"
-        };
-        let usar = desenho::botao_grande(ui, None, "Usar o PC", mouse, true, 84.0);
-        self.foco_inicial(&usar);
-        if usar.clicked() {
-            destino = Some(Pagina::Touchpad);
-        }
-        let para_jogos = match self.desejado.para_jogos {
-            ParaJogos::Nenhum => "Os jogos veem o controle real".to_owned(),
-            outro => format!("Os jogos veem: {}", outro.nome()),
-        };
-        if desenho::botao_grande(ui, None, "Jogar", &para_jogos, false, 84.0).clicked() {
-            destino = Some(Pagina::Jogar);
-        }
-        let todos = desenho::botao_grande(
-            ui,
-            None,
-            "Todos os ajustes",
-            Pagina::Ajustes.descricao(),
-            false,
-            84.0,
-        );
-        if todos.clicked() {
-            destino = Some(Pagina::Ajustes);
+        for (indice, pagina) in Pagina::DO_INICIO.into_iter().enumerate() {
+            // Dois botões dizem como a coisa está agora, sem precisar entrar.
+            let agora = match pagina {
+                Pagina::MenuPc if self.mouse_ligado => "Mouse ligado · teclado na tela".to_owned(),
+                Pagina::MenuPc => "Mouse desligado · teclado na tela".to_owned(),
+                Pagina::Jogar => match self.desejado.para_jogos {
+                    ParaJogos::Nenhum => "Os jogos veem o controle real".to_owned(),
+                    outro => format!("Os jogos veem: {}", outro.nome()),
+                },
+                _ => pagina.descricao().to_owned(),
+            };
+            let resposta = desenho::botao_grande(
+                ui,
+                Some(pagina.icone()),
+                pagina.nome(),
+                &agora,
+                indice == 0,
+                84.0,
+            );
+            if indice == 0 {
+                self.foco_inicial(&resposta);
+            }
+            if resposta.clicked() {
+                destino = Some(pagina);
+            }
         }
         destino
     }
 
-    /// O controle em 3D e, embaixo, os atalhos para o ajuste de cada parte
-    /// dele. Devolve a página escolhida.
-    fn mapa_do_controle(&mut self, ui: &mut Ui, estado: &Estado) -> Option<Pagina> {
+    /// O controle, parado, mostrando o que está apertado.
+    fn mapa_do_controle(&mut self, ui: &mut Ui, estado: &Estado) {
         let cor_da_luz = self.cor_da_luz(ui, estado);
         // No Início o controle é o desenho plano, parado: mostra as teclas
         // apertadas, os toques e o curso de L2 e R2 em barra. O modelo em
@@ -245,30 +228,12 @@ impl Aplicativo {
                 seguir_teclas: false,
             },
         );
-        let mut destino = None;
-        ui.horizontal_wrapped(|ui| {
-            for (rotulo, pagina) in [
-                ("Touchpad", Pagina::Touchpad),
-                ("Luz", Pagina::Luz),
-                ("L2 / R2", Pagina::Gatilhos),
-                ("Áudio", Pagina::Audio),
-                ("Movimento", Pagina::Sensores),
-            ] {
-                if ui.button(rotulo).clicked() {
-                    destino = Some(pagina);
-                }
-            }
-        });
-        destino
     }
 
-    /// Todos os ajustes, por categoria.
-    pub(super) fn pagina_ajustes(&mut self, ui: &mut Ui) {
-        desenho::cabecalho(
-            ui,
-            "Todos os ajustes",
-            "Cada função do controle e do aplicativo.",
-        );
+    /// Um menu do Início: as telas de dentro dele, e mais nada.
+    pub(super) fn pagina_menu(&mut self, ui: &mut Ui) {
+        let menu = self.pagina;
+        desenho::cabecalho(ui, menu.nome(), menu.descricao());
         let espaco = ui.spacing().item_spacing.x;
         let por_linha = (1..=3usize)
             .rev()
@@ -278,27 +243,37 @@ impl Aplicativo {
             })
             .unwrap_or(1);
         let mut destino = None;
-        for linha in Pagina::DOS_AJUSTES.chunks(por_linha) {
+        let mut primeira = true;
+        for linha in menu.telas().chunks(por_linha) {
             ui.columns(por_linha, |colunas| {
                 for (coluna, pagina) in colunas.iter_mut().zip(linha) {
-                    if desenho::botao_grande(
+                    let resposta = desenho::botao_grande(
                         coluna,
                         Some(pagina.icone()),
                         pagina.nome(),
                         pagina.descricao(),
                         false,
-                        80.0,
-                    )
-                    .clicked()
-                    {
+                        92.0,
+                    );
+                    if std::mem::take(&mut primeira) {
+                        self.foco_inicial(&resposta);
+                    }
+                    if resposta.clicked() {
                         destino = Some(*pagina);
                     }
                 }
             });
             ui.add_space(2.0);
         }
+        // A janela é do aplicativo: tela cheia, fechar e encerrar.
+        let janela = (menu == Pagina::MenuAplicativo).then(|| {
+            ui.add_space(desenho::VAO_ENTRE_CARTOES);
+            self.janela_pelo_controle(ui)
+        });
         if let Some(pagina) = destino {
             self.ir_para(ui.ctx(), pagina);
+        } else if let Some(Some(pedido)) = janela {
+            self.atender_a_janela(ui.ctx(), pedido);
         }
     }
 
@@ -337,50 +312,13 @@ impl Aplicativo {
             self.aplicar();
         }
         ui.add_space(desenho::VAO_ENTRE_CARTOES);
-        let mut destino = None;
-        desenho::colunas_ou_empilhadas(ui, 3, 220.0, |coluna, indice| {
-            let (pagina, titulo, detalhe) = match indice {
-                0 => (
-                    Pagina::Touchpad,
-                    "Touchpad",
-                    "Sensibilidade, rolagem e clique",
-                ),
-                1 => (Pagina::Audio, "Áudio", "Som e microfone"),
-                _ => (
-                    Pagina::Jogar,
-                    "Controle para os jogos",
-                    "O que o jogo reconhece",
-                ),
-            };
-            if desenho::botao_grande(coluna, Some(pagina.icone()), titulo, detalhe, false, 76.0)
-                .clicked()
-            {
-                destino = Some(pagina);
-            }
-        });
-        ui.add_space(desenho::VAO_ENTRE_CARTOES);
-        if desenho::botao_grande(
-            ui,
-            Some(Pagina::Teclado.icone()),
-            "Teclado na TV",
-            Pagina::Teclado.descricao(),
-            false,
-            64.0,
-        )
-        .clicked()
-        {
-            destino = Some(Pagina::Teclado);
-        }
-        ui.add_space(desenho::VAO_ENTRE_CARTOES);
         if desenho::botao_grande(ui, None, "Voltar à tela anterior", "", true, 56.0).clicked() {
             self.voltar(ui.ctx());
             return;
         }
         ui.add_space(desenho::VAO_ENTRE_CARTOES);
         let janela = self.janela_pelo_controle(ui);
-        if let Some(pagina) = destino {
-            self.ir_para(ui.ctx(), pagina);
-        } else if let Some(pedido) = janela {
+        if let Some(pedido) = janela {
             self.atender_a_janela(ui.ctx(), pedido);
         }
     }
@@ -454,7 +392,7 @@ impl Aplicativo {
         };
         desenho::cabecalho_com_lado(
             ui,
-            "Controle",
+            "Testar o controle",
             "Aperte as teclas: o controle gira até elas. Aqui ○, △ e □ também navegam.",
             |ui| {
                 let Some(aparelho) = aparelho else {
@@ -546,34 +484,10 @@ impl Aplicativo {
 
         ui.add_space(16.0);
         self.resumo(ui, estado, cor_da_luz);
-        ui.add_space(desenho::VAO_ENTRE_CARTOES);
-        let mut destino = None;
-        desenho::colunas_ou_empilhadas(ui, 2, MENOR_COLUNA, |coluna, indice| {
-            let (pagina, titulo, detalhe) = if indice == 0 {
-                (
-                    Pagina::Sensores,
-                    "Ver sensores",
-                    "Giroscópio e acelerômetro ao vivo",
-                )
-            } else {
-                (
-                    Pagina::Jogar,
-                    "Conferir o que o jogo vê",
-                    "O caminho do controle até o jogo",
-                )
-            };
-            if desenho::botao_grande(coluna, Some(pagina.icone()), titulo, detalhe, false, 68.0)
-                .clicked()
-            {
-                destino = Some(pagina);
-            }
-        });
-        if let Some(pagina) = destino {
-            self.ir_para(ui.ctx(), pagina);
-        }
     }
 
-    /// Faixa de cartões com o que está valendo agora. Um clique leva à aba.
+    /// Faixa de cartões com o que está valendo agora. Só mostra: cada ajuste
+    /// se muda na tela dele.
     fn resumo(&mut self, ui: &mut Ui, estado: &Estado, cor_da_luz: Color32) {
         let p = tema::paleta(ui);
         let luz = self.desejado.luz;
@@ -585,67 +499,42 @@ impl Aplicativo {
             .map(|entrada| (entrada.bateria.percentual.min(100), entrada.bateria.estado));
         let valor = |texto: &str| RichText::new(texto).size(16.0).strong().color(p.texto);
         let detalhe = |texto: &str| RichText::new(texto).small().color(p.texto_fraco);
-        let mut ir_para = None;
         desenho::faixa_de_resumo(ui, 4, |ui, indice, largura| match indice {
             0 => {
-                let resposta =
-                    desenho::cartao_de_resumo(ui, largura, Icone::Luz, "Luz", true, |ui| {
-                        ui.horizontal(|ui| {
-                            desenho::bolinha(ui, cor_da_luz);
-                            ui.label(valor(luz.efeito.nome()));
-                        });
-                        ui.label(detalhe(&format!("brilho {}%", luz.brilho)));
+                desenho::cartao_de_resumo(ui, largura, Icone::Luz, "Luz", false, |ui| {
+                    ui.horizontal(|ui| {
+                        desenho::bolinha(ui, cor_da_luz);
+                        ui.label(valor(luz.efeito.nome()));
                     });
-                if resposta.clicked() {
-                    ir_para = Some(Pagina::Luz);
-                }
+                    ui.label(detalhe(&format!("brilho {}%", luz.brilho)));
+                });
             }
             1 => {
-                let resposta = desenho::cartao_de_resumo(
-                    ui,
-                    largura,
-                    Icone::Gatilhos,
-                    "Gatilhos",
-                    true,
-                    |ui| {
-                        for (nome, escolha) in [("L2", gatilhos[0]), ("R2", gatilhos[1])] {
-                            ui.horizontal(|ui| {
-                                ui.label(detalhe(nome));
-                                ui.label(valor(escolha.tipo.nome()).size(14.5));
-                            });
-                        }
-                    },
-                );
-                if resposta.clicked() {
-                    ir_para = Some(Pagina::Gatilhos);
-                }
+                desenho::cartao_de_resumo(ui, largura, Icone::Gatilhos, "Gatilhos", false, |ui| {
+                    for (nome, escolha) in [("L2", gatilhos[0]), ("R2", gatilhos[1])] {
+                        ui.horizontal(|ui| {
+                            ui.label(detalhe(nome));
+                            ui.label(valor(escolha.tipo.nome()).size(14.5));
+                        });
+                    }
+                });
             }
             2 => {
-                let resposta = desenho::cartao_de_resumo(
-                    ui,
-                    largura,
-                    Icone::Touchpad,
-                    "Touchpad",
-                    true,
-                    |ui| {
-                        ui.horizontal(|ui| {
-                            desenho::bolinha(ui, if mouse { tema::VERDE } else { p.borda });
-                            ui.label(valor(if mouse {
-                                "Mouse ligado"
-                            } else {
-                                "Mouse desligado"
-                            }));
-                        });
-                        ui.label(detalhe(if mouse {
-                            "um dedo move o ponteiro"
+                desenho::cartao_de_resumo(ui, largura, Icone::Touchpad, "Touchpad", false, |ui| {
+                    ui.horizontal(|ui| {
+                        desenho::bolinha(ui, if mouse { tema::VERDE } else { p.borda });
+                        ui.label(valor(if mouse {
+                            "Mouse ligado"
                         } else {
-                            "ligue na aba Touchpad"
+                            "Mouse desligado"
                         }));
-                    },
-                );
-                if resposta.clicked() {
-                    ir_para = Some(Pagina::Touchpad);
-                }
+                    });
+                    ui.label(detalhe(if mouse {
+                        "um dedo move o ponteiro"
+                    } else {
+                        "liga em Mouse e teclado"
+                    }));
+                });
             }
             _ => {
                 // A bateria não tem aba: o cartão só mostra.
@@ -668,9 +557,6 @@ impl Aplicativo {
                 });
             }
         });
-        if let Some(pagina) = ir_para {
-            self.ir_para(ui.ctx(), pagina);
-        }
     }
 
     pub(super) fn pagina_luz(&mut self, ui: &mut Ui, estado: &Estado) {
@@ -920,7 +806,7 @@ impl Aplicativo {
     pub(super) fn pagina_touchpad(&mut self, ui: &mut Ui, estado: &Estado) {
         desenho::cabecalho(
             ui,
-            "Touchpad",
+            "Mouse pelo touchpad",
             "Use o touchpad do controle como mouse do computador.",
         );
         let mut mudou = false;
@@ -1026,7 +912,7 @@ impl Aplicativo {
         let zerando = movimento.is_some_and(|m| m.zerando);
         desenho::cabecalho_com_lado(
             ui,
-            "Sensores",
+            "Movimento",
             "Giroscópio e acelerômetro ao vivo. Gire e incline o controle.",
             |ui| {
                 let rotulo = if zerando { "Zerando…" } else { "Zerar" };
@@ -1143,7 +1029,7 @@ impl Aplicativo {
     }
 
     pub(super) fn pagina_audio(&mut self, ui: &mut Ui, estado: &Estado) {
-        desenho::cabecalho(ui, "Áudio", "Microfone, fone e alto-falante do controle.");
+        desenho::cabecalho(ui, "Som", "Microfone, fone e alto-falante do controle.");
         if !conectado(ui, estado) {
             return;
         }
@@ -1425,12 +1311,11 @@ impl Aplicativo {
     pub(super) fn pagina_jogar(&mut self, ui: &mut Ui, estado: &Estado) {
         desenho::cabecalho(
             ui,
-            "Jogar",
+            "Jogos",
             "O que o jogo deve reconhecer? O controle de verdade continua ligado ao computador.",
         );
         conectado(ui, estado);
         let antes = self.desejado.para_jogos;
-        let mut destino = None;
         desenho::colunas_ou_empilhadas(ui, 2, MENOR_COLUNA, |coluna, indice| {
             if indice == 0 {
                 coluna.spacing_mut().item_spacing.y = desenho::VAO_ENTRE_CARTOES;
@@ -1460,27 +1345,12 @@ impl Aplicativo {
                         self.desejado.para_jogos = tipo;
                     }
                 }
-                if desenho::botao_grande(
-                    coluna,
-                    Some(Pagina::Controle.icone()),
-                    "Testar controle",
-                    Pagina::Controle.descricao(),
-                    false,
-                    64.0,
-                )
-                .clicked()
-                {
-                    destino = Some(Pagina::Controle);
-                }
             } else {
                 self.caminho_do_sinal(coluna, estado);
             }
         });
         if self.desejado.para_jogos != antes {
             self.aplicar();
-        }
-        if let Some(pagina) = destino {
-            self.ir_para(ui.ctx(), pagina);
         }
     }
 
@@ -1582,11 +1452,7 @@ impl Aplicativo {
     }
 
     pub(super) fn pagina_configuracoes(&mut self, ui: &mut Ui) {
-        desenho::cabecalho(
-            ui,
-            "Configurações",
-            "Como o aplicativo convive com o sistema.",
-        );
+        desenho::cabecalho(ui, "Sistema", "Como o aplicativo convive com o sistema.");
         cartao(ui, "", |ui| {
             if desenho::linha_com_chave(
                 ui,
@@ -1608,34 +1474,6 @@ impl Aplicativo {
             }
         });
         ui.add_space(12.0);
-        let para_jogos = match self.desejado.para_jogos {
-            ParaJogos::Nenhum => "Os jogos veem o controle real".to_owned(),
-            outro => format!("Experimental · os jogos veem: {}", outro.nome()),
-        };
-        if desenho::botao_grande(
-            ui,
-            Some(Pagina::Jogar.icone()),
-            "Controle para os jogos",
-            &para_jogos,
-            false,
-            68.0,
-        )
-        .clicked()
-        {
-            self.ir_para(ui.ctx(), Pagina::Jogar);
-        }
-        if desenho::botao_grande(
-            ui,
-            Some(Pagina::Temas.icone()),
-            "Aparência",
-            Pagina::Temas.descricao(),
-            false,
-            68.0,
-        )
-        .clicked()
-        {
-            self.ir_para(ui.ctx(), Pagina::Temas);
-        }
         ui.add_space(12.0);
         cartao(ui, "Bandeja", |ui| {
             if self.aviso_da_bandeja.is_some() {
@@ -1750,8 +1588,8 @@ impl Aplicativo {
                 &[
                     "Controle virtual para os jogos (Xbox ou DualSense de cabo): só no \
                      Windows, só pelo Bluetooth, e precisa do usbip-win2 e do HidHide. Fica \
-                     em Jogar.",
-                    "Teclado na TV, no Laboratório.",
+                     em Jogos.",
+                    "Teclado na tela.",
                 ],
             );
         });
@@ -1762,7 +1600,8 @@ impl Aplicativo {
                 &[
                     "Som e háptica dos jogos pelo Bluetooth.",
                     "Perfis por jogo e atalho no controle para ligar o mouse.",
-                    "Menu rápido por cima do jogo.",
+                    "Menu rápido por cima do jogo e botão PS para chamar o DSR.",
+                    "Microfone do controle no Windows.",
                 ],
             );
         });
@@ -1774,18 +1613,6 @@ impl Aplicativo {
             );
         });
         ui.add_space(12.0);
-        if desenho::botao_grande(
-            ui,
-            Some(Pagina::Laboratorio.icone()),
-            "Laboratório",
-            Pagina::Laboratorio.descricao(),
-            false,
-            64.0,
-        )
-        .clicked()
-        {
-            self.ir_para(ui.ctx(), Pagina::Laboratorio);
-        }
         ui.add_space(12.0);
         nota(ui, &format!("DSR {}", env!("CARGO_PKG_VERSION")));
     }
