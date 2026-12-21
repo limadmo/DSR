@@ -947,6 +947,13 @@ fn nota_do_vizinho(seta: egui::Key, de: egui::Rect, para: egui::Rect) -> Option<
     Some((reto, nota))
 }
 
+/// A peça é o campo de número de uma barra? É a única por aqui que tanto
+/// se clica quanto se arrasta: botões e chaves só se clicam, e a barra só se
+/// arrasta.
+fn campo_de_numero(sentido: egui::Sense) -> bool {
+    sentido.senses_click() && sentido.senses_drag()
+}
+
 /// A peça que recebe o foco quando se aperta `seta` em `atual`, e se o passo
 /// é em linha reta. Olha as peças do último quadro que aceitam foco, na
 /// mesma camada. `None` na borda: não há nada para aquele lado.
@@ -957,6 +964,11 @@ fn vizinho(ctx: &egui::Context, atual: egui::Id, seta: egui::Key) -> Option<(egu
         pecas
             .get_layer(eu.layer_id)
             .filter(|peca| peca.id != atual && peca.enabled && peca.sense.is_focusable())
+            // O campo do número ao lado de uma barra (clica e arrasta) fica
+            // fora do caminho: nele as setas andam entre os algarismos, e o
+            // foco ficava preso. O valor se muda pela barra; o número, só
+            // com teclado e mouse.
+            .filter(|peca| !campo_de_numero(peca.sense))
             .filter_map(|peca| {
                 let (reto, nota) = nota_do_vizinho(seta, eu.rect, peca.rect)?;
                 Some((peca.id, reto, nota))
@@ -1391,6 +1403,13 @@ mod testes {
             Some(egui::Key::ArrowDown)
         );
         assert_eq!(seta_contraria(egui::Key::Enter), None);
+    }
+
+    #[test]
+    fn o_campo_de_numero_da_barra_fica_fora_do_caminho_do_foco() {
+        assert!(campo_de_numero(egui::Sense::click_and_drag()));
+        assert!(!campo_de_numero(egui::Sense::click()));
+        assert!(!campo_de_numero(egui::Sense::drag()));
     }
 
     #[test]
