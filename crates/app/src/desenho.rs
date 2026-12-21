@@ -656,6 +656,66 @@ pub fn ponto(ui: &mut Ui, cor: Color32, pulsar: bool) {
     ui.painter().circle_filled(rect.center(), 4.5, cor);
 }
 
+/// Passo de um item da barra lateral, com folga.
+pub const PASSO_DO_ITEM: f32 = 46.0;
+/// Vão entre dois itens da barra lateral.
+const VAO_ENTRE_ITENS: f32 = 8.0;
+
+/// Item da barra lateral, com fundo e marca animados. `altura` é o passo até
+/// o próximo item ([`PASSO_DO_ITEM`] com folga); quem chama zera o
+/// `item_spacing` vertical.
+pub fn item_de_navegacao(
+    ui: &mut Ui,
+    icone: crate::icones::Icone,
+    texto: &str,
+    selecionado: bool,
+    altura: f32,
+) -> Response {
+    let p = tema::paleta(ui);
+    let largura = ui.available_width();
+    // `altura` inclui o vão até o próximo item; a pílula fica com o resto.
+    let corpo = (altura - VAO_ENTRE_ITENS).max(altura * 0.82);
+    let (rect, resposta) = ui.allocate_exact_size(vec2(largura, corpo), Sense::click());
+    anotar_o_raio(ui, resposta.id, 12.0);
+    resposta.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), texto));
+    ui.add_space(altura - corpo);
+    let t_sel = ui
+        .ctx()
+        .animate_bool_with_time(resposta.id.with("sel"), selecionado, 0.2);
+    let t_sobre = ui.ctx().animate_bool_with_time(
+        resposta.id.with("sobre"),
+        resposta.hovered() || resposta.has_focus(),
+        0.12,
+    );
+    let pintor = ui.painter();
+    let fundo = p
+        .destaque
+        .gamma_multiply(0.16 * t_sel + 0.08 * t_sobre * (1.0 - t_sel));
+    pintor.rect_filled(rect, 12, fundo);
+    if t_sel > 0.0 {
+        let altura = 22.0 * t_sel;
+        let barra =
+            Rect::from_center_size(pos2(rect.left() + 3.0, rect.center().y), vec2(4.0, altura));
+        tema::brilho(pintor, barra.center(), 18.0, p.destaque, 0.5 * t_sel);
+        pintor.rect_filled(barra, 2, p.destaque);
+    }
+    let cor = p.texto_fraco.lerp_to_gamma(p.texto, t_sel.max(t_sobre));
+    crate::icones::desenhar(
+        pintor,
+        Rect::from_center_size(pos2(rect.left() + 29.0, rect.center().y), vec2(19.0, 19.0)),
+        icone,
+        cor.lerp_to_gamma(p.destaque, t_sel),
+    );
+    pintor.text(
+        pos2(rect.left() + 50.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        texto,
+        FontId::proportional(15.5),
+        cor,
+    );
+    resposta.on_hover_cursor(CursorIcon::PointingHand)
+}
+
 /// Bateria pequena, com a carga em cor.
 pub fn bateria(ui: &mut Ui, percentual: u8) {
     let p = tema::paleta(ui);

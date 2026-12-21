@@ -61,6 +61,12 @@ use navegacao::{Comando, Direcao};
 /// Menor margem do conteúdo das páginas. A da direita fica dentro da
 /// rolagem, e a barra fina de rolagem é desenhada sobre ela.
 const MARGEM_DO_CONTEUDO: f32 = 30.0;
+/// Largura da barra lateral, à esquerda.
+const LARGURA_DA_LATERAL: f32 = 232.0;
+/// Margem de dentro da barra lateral.
+const MARGEM_DA_LATERAL: i8 = 14;
+/// Menor passo de um item da barra lateral, com a janela baixa.
+const MENOR_PASSO_DO_ITEM: f32 = 32.0;
 /// Maior largura do conteúdo das páginas. Numa janela mais larga, ele fica
 /// no meio.
 const LARGURA_DO_CONTEUDO: f32 = 1100.0;
@@ -144,20 +150,13 @@ pub fn janela() -> egui::ViewportBuilder {
 
 /// As telas da janela.
 ///
-/// A organização (dono, 21/12/2026, issue 56): o Início tem quatro menus, e
-/// cada tela mora num só. Controle é o que muda no aparelho; Mouse e teclado
-/// é usar o computador do sofá; Jogos é o que o jogo enxerga; Aplicativo é o
-/// DSR em si. Nenhuma tela leva a outra de outro menu.
+/// A organização (dono, 21/12/2026, issue 56): todas as telas ficam na barra
+/// da esquerda, em grupos ([`Pagina::GRUPOS`]), e a da direita mostra a tela
+/// em que o foco está. Nenhuma tela leva a outra.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Pagina {
-    /// Os quatro menus, por onde se começa.
+    /// O controle e como ele está, por onde se começa.
     Inicio,
-    /// Menu: o que se ajusta no controle.
-    MenuControle,
-    /// Menu: usar o computador pelo controle.
-    MenuPc,
-    /// Menu: o DSR em si.
-    MenuAplicativo,
     /// O menu rápido, que abre com □ de qualquer tela.
     Atalhos,
     /// O que os jogos reconhecem.
@@ -177,11 +176,8 @@ enum Pagina {
 }
 
 impl Pagina {
-    const TODAS: [Self; 16] = [
+    const TODAS: [Self; 13] = [
         Self::Inicio,
-        Self::MenuControle,
-        Self::MenuPc,
-        Self::MenuAplicativo,
         Self::Atalhos,
         Self::Jogar,
         Self::Teclado,
@@ -196,40 +192,38 @@ impl Pagina {
         Self::Sobre,
     ];
 
-    /// Os menus do Início, na ordem da tela.
-    const DO_INICIO: [Self; 4] = [
-        Self::MenuControle,
-        Self::MenuPc,
-        Self::Jogar,
-        Self::MenuAplicativo,
-    ];
-
-    /// As telas de dentro de um menu, na ordem em que aparecem nele.
-    const fn telas(self) -> &'static [Self] {
-        match self {
-            Self::MenuControle => &[
+    /// A barra da esquerda: os grupos, com o nome (vazio para tela solta) e
+    /// as telas, na ordem em que aparecem.
+    const GRUPOS: [(&'static str, &'static [Self]); 5] = [
+        ("", &[Self::Inicio]),
+        (
+            "Controle",
+            &[
                 Self::Luz,
                 Self::Gatilhos,
                 Self::Audio,
                 Self::Sensores,
                 Self::Controle,
             ],
-            Self::MenuPc => &[Self::Touchpad, Self::Teclado],
-            Self::MenuAplicativo => &[Self::Temas, Self::Configuracoes, Self::Sobre],
-            _ => &[],
-        }
-    }
+        ),
+        ("Mouse e teclado", &[Self::Touchpad, Self::Teclado]),
+        ("Jogos", &[Self::Jogar]),
+        (
+            "Aplicativo",
+            &[Self::Temas, Self::Configuracoes, Self::Sobre],
+        ),
+    ];
 
     const fn icone(self) -> Icone {
         match self {
-            Self::Inicio | Self::MenuControle | Self::Controle | Self::Jogar => Icone::Controle,
+            Self::Inicio | Self::Controle | Self::Jogar => Icone::Controle,
             Self::Luz => Icone::Luz,
             Self::Gatilhos => Icone::Gatilhos,
-            Self::MenuPc | Self::Atalhos | Self::Touchpad | Self::Teclado => Icone::Touchpad,
+            Self::Atalhos | Self::Touchpad | Self::Teclado => Icone::Touchpad,
             Self::Sensores => Icone::Sensores,
             Self::Audio => Icone::Audio,
             Self::Temas => Icone::Temas,
-            Self::MenuAplicativo | Self::Configuracoes => Icone::Configuracoes,
+            Self::Configuracoes => Icone::Configuracoes,
             Self::Sobre => Icone::Sobre,
         }
     }
@@ -238,43 +232,18 @@ impl Pagina {
     const fn nome(self) -> &'static str {
         match self {
             Self::Inicio => "Início",
-            Self::MenuControle => "Controle",
-            Self::MenuPc => "Mouse e teclado",
-            Self::MenuAplicativo => "Aplicativo",
             Self::Atalhos => "Menu rápido",
             Self::Jogar => "Jogos",
-            Self::Teclado => "Teclado na tela",
-            Self::Controle => "Testar o controle",
+            Self::Teclado => "Teclado",
+            Self::Controle => "Testar",
             Self::Luz => "Luz",
             Self::Gatilhos => "Gatilhos",
-            Self::Touchpad => "Mouse pelo touchpad",
+            Self::Touchpad => "Mouse",
             Self::Sensores => "Movimento",
             Self::Audio => "Som",
             Self::Temas => "Aparência",
             Self::Configuracoes => "Sistema",
             Self::Sobre => "Sobre",
-        }
-    }
-
-    /// O que há na tela, numa linha, para o botão que leva a ela.
-    const fn descricao(self) -> &'static str {
-        match self {
-            Self::Inicio => "Os quatro menus",
-            Self::MenuControle => "Luz, gatilhos, som, movimento e teste",
-            Self::MenuPc => "Usar o computador do sofá",
-            Self::MenuAplicativo => "Aparência, sistema e sobre o DSR",
-            Self::Atalhos => "Mouse, microfone e janela",
-            Self::Jogar => "O que o jogo reconhece",
-            Self::Teclado => "Escrever com o controle e copiar",
-            Self::Controle => "Teclas, vibração e bateria",
-            Self::Luz => "Cor, brilho, efeito e LEDs",
-            Self::Gatilhos => "Resistência de L2 e R2",
-            Self::Touchpad => "Ponteiro, clique e rolagem",
-            Self::Sensores => "Giroscópio, acelerômetro e zero",
-            Self::Audio => "Microfone, fone e alto-falante",
-            Self::Temas => "TV ou mesa, e as cores",
-            Self::Configuracoes => "Começar com o sistema e bandeja",
-            Self::Sobre => "Versão e o que vem por aí",
         }
     }
 }
@@ -288,7 +257,10 @@ enum Foco {
     /// página pode dizer qual é ([`Aplicativo::foco_inicial`]).
     Primeiro,
     /// A página não disse: o foco vai para o primeiro lugar que o aceitar.
-    Qualquer,
+
+    /// O foco vai para a primeira peça da tela, à direita da barra; se a
+    /// tela não tem nenhuma, fica no item dela na barra.
+    Conteudo,
     /// A pessoa voltou: o foco vai para onde estava.
     Em(egui::Id),
 }
@@ -376,6 +348,11 @@ pub struct Aplicativo {
     fechando: bool,
     /// Encerrar foi escolhido uma vez no Menu rápido e espera a confirmação.
     encerrar_pedido: bool,
+    /// O item da tela aberta na barra da esquerda, e onde a barra acaba.
+    item_da_lateral: Option<egui::Id>,
+    borda_da_lateral: f32,
+    /// O foco estava num item da barra da esquerda no último quadro.
+    foco_na_barra: bool,
     /// Fechar a janela deixa o aplicativo na bandeja (chave da página
     /// Configurações). Desligada, fechar encerra.
     manter_na_bandeja: bool,
@@ -487,6 +464,9 @@ impl Aplicativo {
             voltas: 0,
             fechando: false,
             encerrar_pedido: false,
+            item_da_lateral: None,
+            borda_da_lateral: 0.0,
+            foco_na_barra: true,
             manter_na_bandeja: demonstracao || preferencias::manter_na_bandeja(),
             aviso_da_escolha_da_bandeja: None,
             ultima_rolagem: (0.0, f64::NEG_INFINITY),
@@ -627,20 +607,37 @@ impl Aplicativo {
         self.trocar(ctx, pagina, Foco::Primeiro);
     }
 
-    /// Volta à tela anterior, com o foco onde estava. Sem tela anterior, vai
-    /// ao início.
+    /// O ○. Dentro de uma tela, o foco volta para o item dela na barra da
+    /// esquerda; já na barra, vai ao Início. O Menu rápido, que abre por
+    /// cima de qualquer tela, volta para onde se estava.
     fn voltar(&mut self, ctx: &egui::Context) {
-        match self.historico.pop() {
-            Some((pagina, foco)) => {
-                self.trocar(ctx, pagina, foco.map_or(Foco::Primeiro, Foco::Em));
+        if self.pagina == Pagina::Atalhos {
+            match self.historico.pop() {
+                Some((pagina, foco)) => {
+                    self.trocar(ctx, pagina, foco.map_or(Foco::Primeiro, Foco::Em));
+                }
+                None => self.ir_ao_inicio(ctx),
             }
-            None => self.trocar(ctx, Pagina::Inicio, Foco::Primeiro),
+            return;
+        }
+        // Onde o foco estava no quadro anterior: o Esc do teclado tira o
+        // foco antes de chegar aqui.
+        match self.item_da_lateral {
+            Some(item) if !self.foco_na_barra => {
+                self.caminho.clear();
+                self.foco_pedido = Foco::Em(item);
+                self.quadros_devidos = QUADROS_PARA_O_FOCO_ASSENTAR;
+                ctx.request_repaint();
+            }
+            _ => self.ir_ao_inicio(ctx),
         }
     }
 
     /// Vai ao início e esquece o caminho de volta.
     fn ir_ao_inicio(&mut self, ctx: &egui::Context) {
         self.historico.clear();
+        // Primeiro, e não Conteudo: a tela nova precisa ser desenhada uma vez
+        // antes de se saber qual é a primeira peça dela.
         self.trocar(ctx, Pagina::Inicio, Foco::Primeiro);
     }
 
@@ -677,6 +674,120 @@ impl Aplicativo {
             self.ligacao.enviar(ParaOResidente::Encerrar);
         }
         ctx.send_viewport_cmd(ViewportCommand::Close);
+    }
+
+    /// A barra da esquerda: a marca e todas as telas, em grupos. A tela em
+    /// que o foco pousa aparece logo à direita, sem precisar escolher; ✕ ou
+    /// a seta para a direita entram nela.
+    fn lateral(&mut self, ui: &mut egui::Ui) {
+        const ALTURA_DO_GRUPO: f32 = 24.0;
+        let p = tema::paleta(ui);
+        self.borda_da_lateral = ui.max_rect().right() + f32::from(MARGEM_DA_LATERAL);
+        let (rect, _) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 36.0), egui::Sense::hover());
+        let pintor = ui.painter();
+        let galeria = pintor.layout_no_wrap(
+            "DS".to_owned(),
+            egui::FontId::proportional(24.0),
+            p.destaque,
+        );
+        let largura_do_ds = galeria.size().x;
+        pintor.galley(
+            egui::pos2(rect.left() + 6.0, rect.center().y - galeria.size().y / 2.0),
+            galeria,
+            p.destaque,
+        );
+        pintor.text(
+            egui::pos2(rect.left() + 8.0 + largura_do_ds, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            "R",
+            egui::FontId::proportional(24.0),
+            p.texto,
+        );
+        ui.add_space(6.0);
+        let itens: usize = Pagina::GRUPOS.iter().map(|(_, telas)| telas.len()).sum();
+        let nomes = Pagina::GRUPOS
+            .iter()
+            .filter(|(nome, telas)| !nome.is_empty() && telas.len() > 1)
+            .count();
+        let altura = ui.available_height() - 4.0;
+        // Com folga, os nomes dos grupos aparecem e os itens têm o passo
+        // cheio. Com a janela baixa os itens encolhem, e por último os nomes
+        // dos grupos saem.
+        let passo_com_nomes = (altura - nomes as f32 * ALTURA_DO_GRUPO) / itens as f32;
+        let com_nomes = passo_com_nomes >= MENOR_PASSO_DO_ITEM + 4.0;
+        let passo = if com_nomes {
+            passo_com_nomes
+        } else {
+            altura / itens as f32
+        }
+        .clamp(MENOR_PASSO_DO_ITEM, desenho::PASSO_DO_ITEM);
+        let mut mostrar = None;
+        let mut entrar = None;
+        let mut item_da_aberta = None;
+        let mut foco_na_barra = false;
+        egui::ScrollArea::vertical()
+            .id_salt("telas")
+            .auto_shrink(false)
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+            .show(ui, |ui| {
+                // O anel do foco e o brilho do item passam um pouco da borda.
+                let margem = f32::from(MARGEM_DA_LATERAL);
+                ui.set_clip_rect(ui.clip_rect().expand2(egui::vec2(margem - 2.0, 0.0)));
+                ui.spacing_mut().item_spacing.y = 0.0;
+                for (nome, telas) in Pagina::GRUPOS {
+                    if com_nomes && !nome.is_empty() && telas.len() > 1 {
+                        let (rect, _) = ui.allocate_exact_size(
+                            egui::vec2(ui.available_width(), ALTURA_DO_GRUPO),
+                            egui::Sense::hover(),
+                        );
+                        ui.painter().text(
+                            egui::pos2(rect.left() + 10.0, rect.bottom() - 4.0),
+                            egui::Align2::LEFT_BOTTOM,
+                            nome.to_uppercase(),
+                            egui::FontId::proportional(11.5),
+                            p.texto_fraco,
+                        );
+                    }
+                    for &pagina in telas {
+                        let resposta = desenho::item_de_navegacao(
+                            ui,
+                            pagina.icone(),
+                            pagina.nome(),
+                            self.pagina == pagina,
+                            passo,
+                        );
+                        if self.pagina == pagina {
+                            item_da_aberta = Some(resposta.id);
+                        }
+                        foco_na_barra |= resposta.has_focus();
+                        if resposta.clicked() {
+                            entrar = Some(pagina);
+                        } else if resposta.has_focus() && self.pagina != pagina {
+                            mostrar = Some((pagina, resposta.id));
+                        }
+                    }
+                }
+            });
+        self.item_da_lateral = item_da_aberta;
+        // Sem foco em lugar nenhum (o Esc acabou de tirá-lo), vale o último.
+        if ui.ctx().memory(|memoria| memoria.focused()).is_some() {
+            self.foco_na_barra = foco_na_barra;
+        }
+        if let Some(pagina) = entrar {
+            // Escolher o item entra na tela: o foco vai para o começo dela.
+            self.historico.clear();
+            self.trocar(ui.ctx(), pagina, Foco::Primeiro);
+        } else if let Some((pagina, item)) = mostrar {
+            // O foco só pousou no item: a tela aparece, e o foco fica aqui.
+            self.historico.clear();
+            self.pagina = pagina;
+            self.item_da_lateral = Some(item);
+            self.encerrar_pedido = false;
+            self.caminho.clear();
+            self.quadros_devidos = QUADROS_PARA_O_FOCO_ASSENTAR;
+            ui.ctx().request_repaint();
+        }
     }
 
     /// Mostra um aviso curto no pé da janela.
@@ -748,8 +859,25 @@ impl Aplicativo {
             self.caminho.pop();
             return;
         }
-        let Some((para, reto)) = vizinho(ctx, atual, seta) else {
+        // Da barra para a direita entra-se na tela pelo começo dela.
+        let na_barra = |id| {
+            ctx.read_response(id)
+                .is_some_and(|r| r.rect.right() <= self.borda_da_lateral)
+        };
+        if seta == egui::Key::ArrowRight && na_barra(atual) {
+            self.caminho.clear();
+            self.foco_pedido = Foco::Conteudo;
             return;
+        }
+        // Da tela para a esquerda, chegando à barra, o foco cai no item da
+        // tela aberta, e não no que estiver na mesma altura.
+        let para_a_barra = seta == egui::Key::ArrowLeft && !na_barra(atual);
+        let achado = vizinho(ctx, atual, seta, self.borda_da_lateral);
+        let (para, reto) = match (achado, self.item_da_lateral) {
+            (Some((para, _)), Some(item)) if para_a_barra && na_barra(para) => (item, false),
+            (None, Some(item)) if para_a_barra => (item, false),
+            (Some(achado), _) => achado,
+            (None, _) => return,
         };
         self.foco_pedido = Foco::Em(para);
         if reto {
@@ -819,13 +947,13 @@ impl Aplicativo {
                 ctx.memory_mut(|memoria| memoria.request_focus(id));
                 self.foco_pedido = Foco::Nenhum;
             }
-            Foco::Qualquer => {
-                ctx.memory_mut(|memoria| {
-                    if memoria.focused().is_none() {
-                        memoria.move_focus(egui::FocusDirection::Next);
-                    }
-                });
-                self.foco_pedido = Foco::Nenhum;
+            Foco::Conteudo => {
+                let alvo =
+                    primeiro_do_conteudo(ctx, self.borda_da_lateral).or(self.item_da_lateral);
+                if let Some(id) = alvo {
+                    ctx.memory_mut(|memoria| memoria.request_focus(id));
+                    self.foco_pedido = Foco::Nenhum;
+                }
             }
             Foco::Primeiro | Foco::Nenhum => {}
         }
@@ -836,7 +964,7 @@ impl Aplicativo {
     /// pedido de novo.
     fn conferir_o_foco(&mut self, ctx: &egui::Context) {
         if self.foco_pedido == Foco::Primeiro {
-            self.foco_pedido = Foco::Qualquer;
+            self.foco_pedido = Foco::Conteudo;
             ctx.request_repaint();
         }
         let perdido = ctx
@@ -971,6 +1099,25 @@ fn nota_do_vizinho(seta: egui::Key, de: egui::Rect, para: egui::Rect) -> Option<
     Some((reto, nota))
 }
 
+/// A primeira peça da tela que aceita foco: a mais alta à direita de
+/// `borda` (onde a barra da esquerda acaba) e, no empate, a mais à esquerda.
+fn primeiro_do_conteudo(ctx: &egui::Context, borda: f32) -> Option<egui::Id> {
+    ctx.viewport(|vp| {
+        vp.prev_pass
+            .widgets
+            .get_layer(egui::LayerId::background())
+            .filter(|peca| peca.enabled && peca.sense.is_focusable())
+            .filter(|peca| !campo_de_numero(peca.sense))
+            .filter(|peca| peca.rect.left() >= borda && peca.rect.is_positive())
+            .min_by(|a, b| {
+                (a.rect.top(), a.rect.left())
+                    .partial_cmp(&(b.rect.top(), b.rect.left()))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .map(|peca| peca.id)
+    })
+}
+
 /// A peça é o campo de número de uma barra? É a única por aqui que tanto
 /// se clica quanto se arrasta: botões e chaves só se clicam, e a barra só se
 /// arrasta.
@@ -981,7 +1128,15 @@ fn campo_de_numero(sentido: egui::Sense) -> bool {
 /// A peça que recebe o foco quando se aperta `seta` em `atual`, e se o passo
 /// é em linha reta. Olha as peças do último quadro que aceitam foco, na
 /// mesma camada. `None` na borda: não há nada para aquele lado.
-fn vizinho(ctx: &egui::Context, atual: egui::Id, seta: egui::Key) -> Option<(egui::Id, bool)> {
+/// Para cima e para baixo o foco não troca de lado: quem está na barra da
+/// esquerda (até `borda`) fica nela, e quem está na tela fica na tela.
+fn vizinho(
+    ctx: &egui::Context,
+    atual: egui::Id,
+    seta: egui::Key,
+    borda: f32,
+) -> Option<(egui::Id, bool)> {
+    let vertical = matches!(seta, egui::Key::ArrowUp | egui::Key::ArrowDown);
     ctx.viewport(|janela| {
         let pecas = &janela.prev_pass.widgets;
         let eu = pecas.get(atual)?;
@@ -993,6 +1148,7 @@ fn vizinho(ctx: &egui::Context, atual: egui::Id, seta: egui::Key) -> Option<(egu
             // foco ficava preso. O valor se muda pela barra; o número, só
             // com teclado e mouse.
             .filter(|peca| !campo_de_numero(peca.sense))
+            .filter(|peca| !vertical || (peca.rect.right() <= borda) == (eu.rect.right() <= borda))
             .filter_map(|peca| {
                 let (reto, nota) = nota_do_vizinho(seta, eu.rect, peca.rect)?;
                 Some((peca.id, reto, nota))
@@ -1219,7 +1375,20 @@ impl eframe::App for Aplicativo {
         tema::pintar_fundo(ui.painter(), ui.max_rect(), &p);
         // O conteúdo fica no meio da janela, e as faixas do alto e do pé se
         // alinham com ele.
-        let margem = ((ui.max_rect().width() - LARGURA_DO_CONTEUDO) / 2.0)
+        // A barra da esquerda, com todas as telas: fica sempre à vista, e o
+        // foco do controle entra nela com a seta para a esquerda.
+        egui::Panel::left("navegacao")
+            .resizable(false)
+            .show_separator_line(false)
+            .exact_size(LARGURA_DA_LATERAL)
+            .frame(
+                egui::Frame::new()
+                    .fill(p.lateral.gamma_multiply(if p.escura { 0.82 } else { 0.9 }))
+                    .stroke(egui::Stroke::new(1.0, p.borda))
+                    .inner_margin(egui::Margin::same(MARGEM_DA_LATERAL)),
+            )
+            .show(ui, |ui| self.lateral(ui));
+        let margem = ((ui.max_rect().width() - LARGURA_DA_LATERAL - LARGURA_DO_CONTEUDO) / 2.0)
             .clamp(MARGEM_DO_CONTEUDO, 120.0) as i8;
         let faixa = |cima: i8, baixo: i8| {
             egui::Frame::new().inner_margin(egui::Margin {
@@ -1268,9 +1437,6 @@ impl eframe::App for Aplicativo {
                         ui.set_max_width(ui.available_width().min(LARGURA_DO_CONTEUDO));
                         match self.pagina {
                             Pagina::Inicio => self.pagina_inicio(ui, &estado),
-                            Pagina::MenuControle | Pagina::MenuPc | Pagina::MenuAplicativo => {
-                                self.pagina_menu(ui);
-                            }
                             Pagina::Atalhos => self.pagina_atalhos(ui, &estado),
                             Pagina::Jogar => self.pagina_jogar(ui, &estado),
                             Pagina::Teclado => self.pagina_teclado(ui),
@@ -1455,19 +1621,19 @@ mod testes {
     }
 
     #[test]
-    fn cada_tela_mora_num_menu_so() {
-        let menus = [Pagina::MenuControle, Pagina::MenuPc, Pagina::MenuAplicativo];
+    fn cada_tela_aparece_uma_vez_na_barra() {
         for pagina in Pagina::TODAS {
-            let quantos = menus
+            let quantas = Pagina::GRUPOS
                 .iter()
-                .filter(|menu| menu.telas().contains(&pagina))
+                .flat_map(|(_, telas)| telas.iter())
+                .filter(|tela| **tela == pagina)
                 .count();
-            let solta = matches!(pagina, Pagina::Inicio | Pagina::Atalhos | Pagina::Jogar)
-                || menus.contains(&pagina);
-            assert_eq!(quantos, usize::from(!solta), "{pagina:?}");
-        }
-        for menu in Pagina::DO_INICIO {
-            assert!(menu == Pagina::Jogar || !menu.telas().is_empty());
+            // O Menu rápido abre com □, por cima de qualquer tela.
+            assert_eq!(
+                quantas,
+                usize::from(pagina != Pagina::Atalhos),
+                "{pagina:?}"
+            );
         }
     }
 

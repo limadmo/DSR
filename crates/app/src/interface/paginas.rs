@@ -8,7 +8,7 @@ use ds_nucleo::Transporte;
 use ds_nucleo::saida::{Cor, SaidaDeAudio};
 use ds_nucleo::toque::{SENSIBILIDADE_MAXIMA, SENSIBILIDADE_MINIMA};
 
-use super::{Aplicativo, Pagina, QUADRO_DA_ANIMACAO, nome_do_estado_da_bateria};
+use super::{Aplicativo, QUADRO_DA_ANIMACAO, nome_do_estado_da_bateria};
 use crate::canal::ParaOResidente;
 use crate::controle_virtual::{self, ParaJogos, Situacao as SituacaoDoVirtual};
 use crate::desenho::{self, Cena, cartao, etiqueta, nota};
@@ -142,7 +142,7 @@ enum PedidoDaJanela {
 impl Aplicativo {
     /// A central do controle: por onde se começa, com "Usar o PC" em foco.
     pub(super) fn pagina_inicio(&mut self, ui: &mut Ui, estado: &Estado) {
-        desenho::cabecalho(ui, "DSR", "");
+        desenho::cabecalho(ui, "Início", "");
         conectado(ui, estado);
         if let Some(aviso) = &self.aviso_da_bandeja {
             ui.colored_label(
@@ -151,58 +151,16 @@ impl Aplicativo {
             );
         }
 
-        let mut destino = None;
-        let espaco = ui.spacing().item_spacing.x;
-        if ui.available_width() + 0.5 >= 2.0 * MENOR_COLUNA + espaco {
-            ui.columns(2, |colunas| {
-                if let [esquerda, direita] = colunas {
-                    self.mapa_do_controle(esquerda, estado);
-                    destino = self.acoes_do_inicio(direita);
-                }
-            });
-        } else {
-            // Na janela estreita as ações vêm primeiro: são o que a pessoa
-            // veio fazer.
-            destino = self.acoes_do_inicio(ui);
-            ui.add_space(desenho::VAO_ENTRE_CARTOES);
-            self.mapa_do_controle(ui, estado);
-        }
-        if let Some(pagina) = destino {
-            self.ir_para(ui.ctx(), pagina);
-        }
-    }
-
-    /// Os quatro menus do início, um embaixo do outro. Devolve o escolhido.
-    fn acoes_do_inicio(&mut self, ui: &mut Ui) -> Option<Pagina> {
-        let mut destino = None;
-        ui.spacing_mut().item_spacing.y = desenho::VAO_ENTRE_CARTOES;
-        for (indice, pagina) in Pagina::DO_INICIO.into_iter().enumerate() {
-            // Dois botões dizem como a coisa está agora, sem precisar entrar.
-            let agora = match pagina {
-                Pagina::MenuPc if self.mouse_ligado => "Mouse ligado · teclado na tela".to_owned(),
-                Pagina::MenuPc => "Mouse desligado · teclado na tela".to_owned(),
-                Pagina::Jogar => match self.desejado.para_jogos {
-                    ParaJogos::Nenhum => "Os jogos veem o controle real".to_owned(),
-                    outro => format!("Os jogos veem: {}", outro.nome()),
-                },
-                _ => pagina.descricao().to_owned(),
-            };
-            let resposta = desenho::botao_grande(
-                ui,
-                Some(pagina.icone()),
-                pagina.nome(),
-                &agora,
-                indice == 0,
-                84.0,
-            );
-            if indice == 0 {
-                self.foco_inicial(&resposta);
-            }
-            if resposta.clicked() {
-                destino = Some(pagina);
-            }
-        }
-        destino
+        self.mapa_do_controle(ui, estado);
+        ui.add_space(desenho::VAO_ENTRE_CARTOES);
+        let cor_da_luz = self.cor_da_luz(ui, estado);
+        self.resumo(ui, estado, cor_da_luz);
+        ui.add_space(desenho::VAO_ENTRE_CARTOES);
+        let para_jogos = match self.desejado.para_jogos {
+            ParaJogos::Nenhum => "Os jogos veem o controle real.".to_owned(),
+            outro => format!("Os jogos veem: {}.", outro.nome()),
+        };
+        nota(ui, &para_jogos);
     }
 
     /// O controle, parado, mostrando o que está apertado.
@@ -223,58 +181,11 @@ impl Aplicativo {
                 inclinacao: [0.0; 2],
                 tremor: 0.0,
                 lado_do_tremor: 0.0,
-                largura_maxima: 400.0,
+                largura_maxima: 520.0,
                 // Aqui as teclas navegam: o controle não gira atrás delas.
                 seguir_teclas: false,
             },
         );
-    }
-
-    /// Um menu do Início: as telas de dentro dele, e mais nada.
-    pub(super) fn pagina_menu(&mut self, ui: &mut Ui) {
-        let menu = self.pagina;
-        desenho::cabecalho(ui, menu.nome(), menu.descricao());
-        let espaco = ui.spacing().item_spacing.x;
-        let por_linha = (1..=3usize)
-            .rev()
-            .find(|n| {
-                let n = *n as f32;
-                ui.available_width() + 0.5 >= n * 240.0 + (n - 1.0) * espaco
-            })
-            .unwrap_or(1);
-        let mut destino = None;
-        let mut primeira = true;
-        for linha in menu.telas().chunks(por_linha) {
-            ui.columns(por_linha, |colunas| {
-                for (coluna, pagina) in colunas.iter_mut().zip(linha) {
-                    let resposta = desenho::botao_grande(
-                        coluna,
-                        Some(pagina.icone()),
-                        pagina.nome(),
-                        pagina.descricao(),
-                        false,
-                        92.0,
-                    );
-                    if std::mem::take(&mut primeira) {
-                        self.foco_inicial(&resposta);
-                    }
-                    if resposta.clicked() {
-                        destino = Some(*pagina);
-                    }
-                }
-            });
-            ui.add_space(2.0);
-        }
-        // A janela é do aplicativo: tela cheia, fechar e encerrar.
-        let janela = (menu == Pagina::MenuAplicativo).then(|| {
-            ui.add_space(desenho::VAO_ENTRE_CARTOES);
-            self.janela_pelo_controle(ui)
-        });
-        if let Some(pagina) = destino {
-            self.ir_para(ui.ctx(), pagina);
-        } else if let Some(Some(pedido)) = janela {
-            self.atender_a_janela(ui.ctx(), pedido);
-        }
     }
 
     /// O menu rápido: o que se quer mudar sem procurar, e a saída para quem
@@ -392,7 +303,7 @@ impl Aplicativo {
         };
         desenho::cabecalho_com_lado(
             ui,
-            "Testar o controle",
+            "Testar",
             "Aperte as teclas: o controle gira até elas. Aqui ○, △ e □ também navegam.",
             |ui| {
                 let Some(aparelho) = aparelho else {
@@ -520,7 +431,7 @@ impl Aplicativo {
                 });
             }
             2 => {
-                desenho::cartao_de_resumo(ui, largura, Icone::Touchpad, "Touchpad", false, |ui| {
+                desenho::cartao_de_resumo(ui, largura, Icone::Touchpad, "Mouse", false, |ui| {
                     ui.horizontal(|ui| {
                         desenho::bolinha(ui, if mouse { tema::VERDE } else { p.borda });
                         ui.label(valor(if mouse {
@@ -532,7 +443,7 @@ impl Aplicativo {
                     ui.label(detalhe(if mouse {
                         "um dedo move o ponteiro"
                     } else {
-                        "liga em Mouse e teclado"
+                        "ligue na tela Mouse"
                     }));
                 });
             }
@@ -806,7 +717,7 @@ impl Aplicativo {
     pub(super) fn pagina_touchpad(&mut self, ui: &mut Ui, estado: &Estado) {
         desenho::cabecalho(
             ui,
-            "Mouse pelo touchpad",
+            "Mouse",
             "Use o touchpad do controle como mouse do computador.",
         );
         let mut mudou = false;
@@ -1532,6 +1443,11 @@ impl Aplicativo {
                 );
             }
         });
+        ui.add_space(12.0);
+        // A janela, só com o controle: tela cheia, fechar e encerrar.
+        if let Some(pedido) = self.janela_pelo_controle(ui) {
+            self.atender_a_janela(ui.ctx(), pedido);
+        }
     }
 
     /// Guarda a escolha da chave "Manter na bandeja ao fechar". Na

@@ -56,7 +56,7 @@ impl Aplicativo {
     pub(super) fn pagina_teclado(&mut self, ui: &mut Ui) {
         desenho::cabecalho(
             ui,
-            "Teclado na tela",
+            "Teclado",
             "Escreva com o direcional e a tecla xis. O texto fica aqui até você copiar.",
         );
         visor(ui, &self.texto, "Escreva com as teclas abaixo");

@@ -4,14 +4,14 @@ Proposta para [#56](https://github.com/limadmo/DSR/issues/56) baseada em c5f5cf8
 
 Mudança de 21/12/2026, pedida pelo dono no teste com o controle: a faixa do alto não tem mais a marca DSR nem a linha "Central do controle". O título da tela fica na mesma linha da situação do controle (DualSense, Bluetooth e bateria). As capturas em imagens/ são de antes dessa mudança.
 
-Organização dos menus, refeita em 21/12/2026 a pedido do dono (a anterior tinha telas que levavam umas às outras e uma lista única com tudo): o Início tem quatro menus e cada tela mora num só.
+Organização final de 21/12/2026, pedida pelo dono depois de testar duas outras no mesmo dia (uma lista única com tudo, e quatro menus no Início, que ele achou vazia): uma barra na esquerda com todas as telas, simples, no espírito do modo de tela grande das lojas de jogos.
 
-- **Controle**: Luz, Gatilhos, Som, Movimento e Testar o controle.
-- **Mouse e teclado**: Mouse pelo touchpad e Teclado na tela.
-- **Jogos**: o que o jogo reconhece.
-- **Aplicativo**: Aparência, Sistema, Sobre, e a janela (tela cheia, fechar, encerrar).
+- A barra tem Início; Controle (Luz, Gatilhos, Som, Movimento, Testar); Mouse e teclado (Mouse, Teclado); Jogos; Aplicativo (Aparência, Sistema, Sobre).
+- A tela aparece à direita quando o foco pousa no item. ✕ ou a seta para a direita entram nela; ○ volta para a barra, e ○ na barra vai ao Início.
+- Nenhuma tela leva a outra. O Início mostra o controle parado, com L2 e R2 em barra, e um resumo do que está valendo.
+- O Menu rápido (□) fica com mouse, microfone e janela. Os botões da janela também ficam em Sistema.
 
-O Menu rápido (quadrado) fica só com o que se muda sem procurar: mouse, microfone e janela. Os textos de dentro de algumas telas do protótipo ainda citam atalhos antigos.
+No protótipo a barra aparece em todas as telas; a troca de tela ao pousar o foco e os textos de dentro de algumas telas ainda são os da versão anterior.
 
 Também de 21/12/2026: o Menu rápido ganhou o grupo Janela (sair da tela cheia, fechar a janela e encerrar o DSR com confirmação), porque em tela cheia os botões do sistema somem e não havia como sair só com o controle.
 
