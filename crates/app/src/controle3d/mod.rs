@@ -109,7 +109,9 @@ impl Vista {
             .min(cena.largura_maxima * 0.75)
             .min(largura * 0.62)
             .max(220.0);
-        let (rect, resposta) = ui.allocate_exact_size(vec2(largura, altura), Sense::drag());
+        // Arrasta com o mouse, mas fica fora do caminho do foco: pelo controle
+        // não há o que escolher aqui (issue 56).
+        let (rect, resposta) = ui.allocate_exact_size(vec2(largura, altura), Sense::DRAG);
         let resposta = resposta.on_hover_cursor(CursorIcon::Grab);
         let arrasto = if resposta.dragged() {
             let d = resposta.drag_delta();

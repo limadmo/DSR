@@ -1,4 +1,13 @@
-//! A janela do aplicativo: barra lateral com as páginas e o conteúdo.
+//! A janela do aplicativo: a situação do controle no alto, a página no meio
+//! e, no pé, as teclas do controle que navegam.
+//!
+//! A janela é feita para a TV, com o DualSense na mão (issue 56): começa na
+//! página Início, o direcional anda pelo foco, ✕ escolhe, ○ volta à tela
+//! anterior com o foco onde estava, △ vai ao início e □ abre o menu rápido
+//! ([`navegacao`]). O teclado faz o mesmo com as setas, Enter, Esc, Home e
+//! Q, e o mouse segue valendo. Numa janela grande tudo cresce junto
+//! ([`ampliacao`]), para dar para ler do sofá; numa pequena, na mesa, fica
+//! compacto.
 //!
 //! A interface é um processo à parte, que só existe enquanto a janela está
 //! aberta (issue 51). Quem a abre é o residente ([`crate::residente`]), que
@@ -18,20 +27,21 @@
 //! ([`desenho::animar_ao_vivo`]).
 
 mod ligacao;
+mod navegacao;
 mod paginas;
 
 use std::cell::Cell;
 use std::sync::Arc;
 use std::time::Duration;
 
-use eframe::egui::{self, Align2, Color32, FontId, RichText, ViewportCommand, pos2};
+use eframe::egui::{self, Color32, RichText, ViewportCommand};
 
 use ds_nucleo::entrada::EstadoDaBateria;
 use ds_nucleo::toque::Ajustes;
 
 use crate::canal::{Escolhido, Ola, ParaOResidente};
 use crate::controle3d;
-use crate::desenho::{self, Rastros};
+use crate::desenho::{self, Rastros, TeclaDeFace};
 use crate::gatilhos::EscolhaDeGatilho;
 use crate::guardados::{self, Guardados};
 use crate::icones::Icone;
@@ -44,16 +54,19 @@ use crate::tema::{self, Tema};
 
 pub use ligacao::Ligacao;
 use ligacao::Recado;
+use navegacao::{Comando, Direcao};
 
-/// Largura da barra lateral.
-const LARGURA_DA_LATERAL: f32 = 228.0;
-/// Margem de dentro da barra lateral.
-const MARGEM_DA_LATERAL: i8 = 14;
-/// Menor passo dos itens da barra lateral, quando falta altura.
-const MENOR_PASSO_DO_ITEM: f32 = 34.0;
-/// Margem do conteúdo das páginas. A da direita fica dentro da rolagem, e a
-/// barra fina de rolagem é desenhada sobre ela.
-const MARGEM_DO_CONTEUDO: i8 = 30;
+/// Menor margem do conteúdo das páginas. A da direita fica dentro da
+/// rolagem, e a barra fina de rolagem é desenhada sobre ela.
+const MARGEM_DO_CONTEUDO: f32 = 30.0;
+/// Maior largura do conteúdo das páginas. Numa janela mais larga, ele fica
+/// no meio.
+const LARGURA_DO_CONTEUDO: f32 = 1100.0;
+/// Quantas telas o caminho de volta guarda.
+const MAIOR_HISTORICO: usize = 32;
+/// Até quanto a janela amplia o que mostra, e de quanto em quanto.
+const MAIOR_AMPLIACAO: f32 = 2.0;
+const PASSO_DA_AMPLIACAO: f32 = 0.05;
 /// Vão entre a barra fina de rolagem e a borda da janela.
 const FOLGA_DA_BARRA: i8 = 6;
 /// Por quanto tempo a barra de rolagem fica à vista depois de rolar, em
@@ -83,6 +96,15 @@ fn quadro_do_aviso(mudanca: Mudanca, a_vista: bool, em_foco: bool) -> Option<Dur
     }
 }
 
+/// Quanto ampliar o que a janela mostra, para o `tamanho` dela em pontos do
+/// sistema: 1 no tamanho de abrir ou menor, e mais conforme ela cresce, para
+/// a tela cheia na TV se ler do sofá (issue 56). Anda em passos, para não
+/// mudar a cada ponto do arrasto da borda.
+fn ampliacao(tamanho: egui::Vec2) -> f32 {
+    let folga = (tamanho.x / TAMANHO_DA_JANELA.x).min(tamanho.y / TAMANHO_DA_JANELA.y);
+    ((folga / PASSO_DA_AMPLIACAO).floor() * PASSO_DA_AMPLIACAO).clamp(1.0, MAIOR_AMPLIACAO)
+}
+
 /// Tamanho da janela ao abrir, em pontos.
 const TAMANHO_DA_JANELA: egui::Vec2 = egui::vec2(1040.0, 720.0);
 /// Menor tamanho que a janela aceita, em pontos.
@@ -98,9 +120,15 @@ pub fn janela() -> egui::ViewportBuilder {
         .with_min_inner_size(MENOR_JANELA)
 }
 
-/// As páginas da barra lateral.
+/// As telas da janela.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Pagina {
+    /// A central do controle, por onde se começa.
+    Inicio,
+    /// Todos os ajustes, por categoria.
+    Ajustes,
+    /// O menu rápido.
+    Atalhos,
     Controle,
     Luz,
     Gatilhos,
@@ -113,7 +141,10 @@ enum Pagina {
 }
 
 impl Pagina {
-    const TODAS: [Self; 9] = [
+    const TODAS: [Self; 12] = [
+        Self::Inicio,
+        Self::Ajustes,
+        Self::Atalhos,
         Self::Controle,
         Self::Luz,
         Self::Gatilhos,
@@ -125,22 +156,38 @@ impl Pagina {
         Self::Sobre,
     ];
 
+    /// As que aparecem em "Todos os ajustes", na ordem da tela.
+    const DOS_AJUSTES: [Self; 9] = [
+        Self::Controle,
+        Self::Touchpad,
+        Self::Luz,
+        Self::Gatilhos,
+        Self::Sensores,
+        Self::Audio,
+        Self::Temas,
+        Self::Configuracoes,
+        Self::Sobre,
+    ];
+
     const fn icone(self) -> Icone {
         match self {
-            Self::Controle => Icone::Controle,
+            Self::Inicio | Self::Controle => Icone::Controle,
             Self::Luz => Icone::Luz,
             Self::Gatilhos => Icone::Gatilhos,
-            Self::Touchpad => Icone::Touchpad,
+            Self::Atalhos | Self::Touchpad => Icone::Touchpad,
             Self::Sensores => Icone::Sensores,
             Self::Audio => Icone::Audio,
             Self::Temas => Icone::Temas,
-            Self::Configuracoes => Icone::Configuracoes,
+            Self::Ajustes | Self::Configuracoes => Icone::Configuracoes,
             Self::Sobre => Icone::Sobre,
         }
     }
 
     const fn nome(self) -> &'static str {
         match self {
+            Self::Inicio => "Início",
+            Self::Ajustes => "Ajustes",
+            Self::Atalhos => "Atalhos",
             Self::Controle => "Controle",
             Self::Luz => "Luz",
             Self::Gatilhos => "Gatilhos",
@@ -152,6 +199,38 @@ impl Pagina {
             Self::Sobre => "Sobre",
         }
     }
+
+    /// O que há na página, numa linha, para "Todos os ajustes".
+    const fn descricao(self) -> &'static str {
+        match self {
+            Self::Inicio => "A central do controle",
+            Self::Ajustes => "Luz, gatilhos, áudio e sistema",
+            Self::Atalhos => "Atalhos sem sair do sofá",
+            Self::Controle => "Teclas, vibração e bateria",
+            Self::Luz => "Barra de luz e LEDs",
+            Self::Gatilhos => "Resistência de L2 e R2",
+            Self::Touchpad => "Mouse e gestos",
+            Self::Sensores => "Movimento e ajuste de zero",
+            Self::Audio => "Som e microfone",
+            Self::Temas => "Cores do aplicativo",
+            Self::Configuracoes => "Começo com o sistema, bandeja e jogos",
+            Self::Sobre => "Versão e o que vem por aí",
+        }
+    }
+}
+
+/// Um pedido de foco que ainda não foi atendido.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Foco {
+    /// Nada a fazer.
+    Nenhum,
+    /// A página acabou de abrir: o foco vai para a primeira ação dela. A
+    /// página pode dizer qual é ([`Aplicativo::foco_inicial`]).
+    Primeiro,
+    /// A página não disse: o foco vai para o primeiro lugar que o aceitar.
+    Qualquer,
+    /// A pessoa voltou: o foco vai para onde estava.
+    Em(egui::Id),
 }
 
 /// A janela do aplicativo.
@@ -162,6 +241,17 @@ pub struct Aplicativo {
     /// O que já foi mandado ao residente: os ajustes e o medidor de voz.
     enviados: Cell<(Guardados, bool)>,
     pagina: Pagina,
+    /// O caminho de volta: as telas por onde a pessoa veio, cada uma com o
+    /// lugar onde o foco estava.
+    historico: Vec<(Pagina, Option<egui::Id>)>,
+    foco_pedido: Foco,
+    /// Onde o foco estava no último quadro, para rolar a página até ele
+    /// quando muda.
+    foco_visto: Option<egui::Id>,
+    /// As teclas do controle que navegam.
+    leitor: navegacao::Leitor,
+    /// O que o controle pediu e a janela ainda não atendeu.
+    comandos: Vec<Comando>,
     tema: Tema,
     desejado: Desejado,
     gatilhos: [EscolhaDeGatilho; 2],
@@ -251,7 +341,7 @@ impl Aplicativo {
                     .into_iter()
                     .find(|p| p.nome().eq_ignore_ascii_case(nome))
             })
-            .unwrap_or(Pagina::Controle);
+            .unwrap_or(Pagina::Inicio);
         tema::aplicar(&cc.egui_ctx, tema);
 
         // O residente já preparou o começo com o sistema; aqui só se lê como
@@ -270,6 +360,11 @@ impl Aplicativo {
             ligacao,
             enviados: Cell::new((guardados, false)),
             pagina,
+            historico: Vec::new(),
+            foco_pedido: Foco::Primeiro,
+            foco_visto: None,
+            leitor: navegacao::Leitor::default(),
+            comandos: Vec::new(),
             tema,
             desejado: guardados.desejado(),
             gatilhos: guardados.gatilhos,
@@ -417,140 +512,227 @@ impl Aplicativo {
         self.rastros.atualizar(Some(entrada));
     }
 
-    fn lateral(&mut self, ui: &mut egui::Ui, estado: &Estado) {
-        let p = tema::paleta(ui);
-        egui::Panel::bottom("situacao")
-            .resizable(false)
-            .show_separator_line(false)
-            .frame(egui::Frame::new())
-            .show(ui, |ui| situacao(ui, estado));
-        ui.add_space(10.0);
-        let (rect, _) =
-            ui.allocate_exact_size(egui::vec2(ui.available_width(), 40.0), egui::Sense::hover());
-        let pintor = ui.painter();
-        tema::brilho(
-            pintor,
-            pos2(rect.left() + 30.0, rect.center().y),
-            60.0,
-            p.destaque,
-            0.35,
-        );
-        let galeria =
-            pintor.layout_no_wrap("DS".to_owned(), FontId::proportional(24.0), p.destaque);
-        let largura_do_ds = galeria.size().x;
-        pintor.galley(
-            pos2(rect.left() + 6.0, rect.center().y - galeria.size().y / 2.0),
-            galeria,
-            p.destaque,
-        );
-        pintor.text(
-            pos2(rect.left() + 8.0 + largura_do_ds, rect.center().y),
-            Align2::LEFT_CENTER,
-            "R",
-            FontId::proportional(24.0),
-            p.texto,
-        );
-        // Com folga, subtítulo e itens no passo cheio. Com pouca altura, o
-        // subtítulo sai e os itens encolhem até as páginas todas caberem acima
-        // do cartão do controle; no tamanho mínimo da janela elas cabem.
-        let espaco = ui.spacing().item_spacing.y;
-        let paginas = Pagina::TODAS.len() as f32;
-        let subtitulo = ui.text_style_height(&egui::TextStyle::Small) + espaco + 22.0;
-        let com_folga = subtitulo + paginas * desenho::PASSO_DO_ITEM <= ui.available_height();
-        if com_folga {
-            ui.label(
-                RichText::new("   seu DualSense no PC")
-                    .small()
-                    .color(p.texto_fraco),
-            );
-            ui.add_space(22.0);
-        } else {
-            ui.add_space(4.0);
+    /// Abre `pagina`, guardando a tela de agora e o foco no caminho de volta.
+    fn ir_para(&mut self, ctx: &egui::Context, pagina: Pagina) {
+        if pagina == self.pagina {
+            return;
         }
-        let passo = if com_folga {
-            desenho::PASSO_DO_ITEM
+        let foco = ctx.memory(|memoria| memoria.focused());
+        if self.historico.len() >= MAIOR_HISTORICO {
+            self.historico.remove(0);
+        }
+        self.historico.push((self.pagina, foco));
+        self.trocar(ctx, pagina, Foco::Primeiro);
+    }
+
+    /// Volta à tela anterior, com o foco onde estava. Sem tela anterior, vai
+    /// ao início.
+    fn voltar(&mut self, ctx: &egui::Context) {
+        match self.historico.pop() {
+            Some((pagina, foco)) => {
+                self.trocar(ctx, pagina, foco.map_or(Foco::Primeiro, Foco::Em));
+            }
+            None => self.trocar(ctx, Pagina::Inicio, Foco::Primeiro),
+        }
+    }
+
+    /// Vai ao início e esquece o caminho de volta.
+    fn ir_ao_inicio(&mut self, ctx: &egui::Context) {
+        self.historico.clear();
+        self.trocar(ctx, Pagina::Inicio, Foco::Primeiro);
+    }
+
+    /// Abre o menu rápido, ou o fecha se já está aberto.
+    fn alternar_atalhos(&mut self, ctx: &egui::Context) {
+        if self.pagina == Pagina::Atalhos {
+            self.voltar(ctx);
         } else {
-            ((ui.available_height() - 4.0) / paginas)
-                .clamp(MENOR_PASSO_DO_ITEM, desenho::PASSO_DO_ITEM)
-        };
-        // Se nem assim couber (letra muito grande, por exemplo), a lista rola,
-        // sem barra à vista.
-        egui::ScrollArea::vertical()
-            .id_salt("paginas")
-            .auto_shrink(false)
-            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-            .show(ui, |ui| {
-                // O brilho do item escolhido pode ocupar a margem da barra; só
-                // em cima e embaixo o corte da rolagem vale.
-                let margem = f32::from(MARGEM_DA_LATERAL);
-                ui.set_clip_rect(ui.clip_rect().expand2(egui::vec2(margem, 0.0)));
-                ui.spacing_mut().item_spacing.y = 0.0;
-                for pagina in Pagina::TODAS {
-                    if desenho::item_de_navegacao(
-                        ui,
-                        pagina.icone(),
-                        pagina.nome(),
-                        self.pagina == pagina,
-                        passo,
-                    )
-                    .clicked()
-                    {
-                        self.pagina = pagina;
+            self.ir_para(ctx, Pagina::Atalhos);
+        }
+    }
+
+    fn trocar(&mut self, ctx: &egui::Context, pagina: Pagina, foco: Foco) {
+        ctx.memory_mut(|memoria| {
+            if let Some(id) = memoria.focused() {
+                memoria.surrender_focus(id);
+            }
+        });
+        self.pagina = pagina;
+        self.foco_pedido = foco;
+        ctx.request_repaint();
+    }
+
+    /// A primeira ação da página: recebe o foco quando a página abre.
+    fn foco_inicial(&mut self, resposta: &egui::Response) {
+        if self.foco_pedido == Foco::Primeiro {
+            resposta.request_focus();
+            self.foco_pedido = Foco::Nenhum;
+        }
+    }
+
+    /// Atende o que o controle e o teclado pediram além de andar e escolher,
+    /// que o egui já atende sozinho.
+    fn navegar(&mut self, ctx: &egui::Context) {
+        // Com um campo de texto em foco, as teclas são do texto.
+        if !ctx.text_edit_focused() {
+            let (esc, home, q) = ctx.input(|i| {
+                let sem_modificador = !i.modifiers.any();
+                (
+                    i.key_pressed(egui::Key::Escape),
+                    sem_modificador && i.key_pressed(egui::Key::Home),
+                    sem_modificador && i.key_pressed(egui::Key::Q),
+                )
+            });
+            // Com um menu aberto, o Esc só fecha o menu.
+            if esc && !ctx.any_popup_open() {
+                self.comandos.push(Comando::Voltar);
+            }
+            if home {
+                self.comandos.push(Comando::Inicio);
+            }
+            if q {
+                self.comandos.push(Comando::Atalhos);
+            }
+        }
+        for comando in std::mem::take(&mut self.comandos) {
+            match comando {
+                Comando::Voltar => self.voltar(ctx),
+                Comando::Inicio => self.ir_ao_inicio(ctx),
+                Comando::Atalhos => self.alternar_atalhos(ctx),
+                // Já viraram teclas em `raw_input_hook`.
+                Comando::Andar(_) | Comando::Escolher => {}
+            }
+        }
+    }
+
+    /// Põe o foco onde foi pedido. Roda antes de a página ser desenhada.
+    fn atender_o_foco(&mut self, ctx: &egui::Context) {
+        match self.foco_pedido {
+            Foco::Em(id) => {
+                ctx.memory_mut(|memoria| memoria.request_focus(id));
+                self.foco_pedido = Foco::Nenhum;
+            }
+            Foco::Qualquer => {
+                ctx.memory_mut(|memoria| {
+                    if memoria.focused().is_none() {
+                        memoria.move_focus(egui::FocusDirection::Next);
                     }
+                });
+                self.foco_pedido = Foco::Nenhum;
+            }
+            Foco::Primeiro | Foco::Nenhum => {}
+        }
+    }
+
+    /// Depois de a página ser desenhada: o foco que ela não quis fica para o
+    /// primeiro lugar que o aceitar, e o foco num lugar que sumiu da tela é
+    /// pedido de novo.
+    fn conferir_o_foco(&mut self, ctx: &egui::Context) {
+        if self.foco_pedido == Foco::Primeiro {
+            self.foco_pedido = Foco::Qualquer;
+            ctx.request_repaint();
+        }
+        let perdido = ctx
+            .memory(|memoria| memoria.focused())
+            .is_some_and(|id| ctx.read_response(id).is_none());
+        if perdido && self.foco_pedido == Foco::Nenhum {
+            ctx.memory_mut(|memoria| {
+                if let Some(id) = memoria.focused() {
+                    memoria.surrender_focus(id);
                 }
             });
+            self.foco_pedido = Foco::Primeiro;
+            ctx.request_repaint();
+        }
+    }
+
+    /// A faixa do alto: a marca e, à direita, como está o controle.
+    fn topo(&self, ui: &mut egui::Ui, estado: &Estado) {
+        let p = tema::paleta(ui);
+        egui::Sides::new().shrink_left().show(
+            ui,
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.label(RichText::new("DS").size(24.0).strong().color(p.destaque));
+                ui.label(RichText::new("R").size(24.0).strong().color(p.texto));
+            },
+            |ui| situacao(ui, estado, self.demonstracao),
+        );
+    }
+
+    /// A faixa do pé: as teclas do controle que navegam. Com o mouse, dá para
+    /// clicar nelas.
+    fn rodape(&mut self, ui: &mut egui::Ui, estado: &Estado) {
+        let p = tema::paleta(ui);
+        let com_controle = estado.entrada.is_some();
+        egui::Sides::new().shrink_right().show(
+            ui,
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 18.0;
+                desenho::lembrete_de_tecla(ui, TeclaDeFace::Xis, "Escolher", false);
+                if desenho::lembrete_de_tecla(ui, TeclaDeFace::Circulo, "Voltar", true).clicked() {
+                    self.comandos.push(Comando::Voltar);
+                }
+                if desenho::lembrete_de_tecla(ui, TeclaDeFace::Triangulo, "Início", true).clicked()
+                {
+                    self.comandos.push(Comando::Inicio);
+                }
+                if desenho::lembrete_de_tecla(ui, TeclaDeFace::Quadrado, "Atalhos", true).clicked()
+                {
+                    self.comandos.push(Comando::Atalhos);
+                }
+            },
+            |ui| {
+                let imaginario = matches!(&estado.conexao, Conexao::Conectado(a) if a.imaginario);
+                let texto = if com_controle && !imaginario {
+                    "Direcional anda pelo foco"
+                } else {
+                    "Teclado: setas e Enter · Esc volta · Home início · Q atalhos"
+                };
+                ui.label(RichText::new(texto).small().color(p.texto_fraco));
+            },
+        );
     }
 }
 
-/// Resumo da conexão no pé da barra lateral.
-fn situacao(ui: &mut egui::Ui, estado: &Estado) {
+/// Como está o controle, na faixa do alto, da direita para a esquerda.
+///
+/// Cada caso tem a sua cara, para a pessoa saber o que fazer: controle
+/// conectado, controle de mentira (demonstração), controle desconectado e o
+/// sistema sem deixar falar com controles.
+fn situacao(ui: &mut egui::Ui, estado: &Estado, demonstracao: bool) {
     let p = tema::paleta(ui);
-    egui::Frame::new()
-        .fill(p.cartao.gamma_multiply(0.8))
-        .stroke(egui::Stroke::new(1.0, p.borda))
-        .corner_radius(14)
-        .inner_margin(12)
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            match &estado.conexao {
-                Conexao::Conectado(aparelho) => {
-                    ui.horizontal(|ui| {
-                        desenho::ponto(ui, tema::VERDE, false);
-                        ui.label(RichText::new(aparelho.nome).strong());
-                    });
-                    let via = if aparelho.imaginario {
-                        "demonstração"
-                    } else {
-                        nome_do_transporte(aparelho.transporte)
-                    };
-                    egui::Sides::new().show(
-                        ui,
-                        |ui| {
-                            ui.label(RichText::new(via).small().color(p.texto_fraco));
-                        },
-                        |ui| {
-                            if let Some(entrada) = &estado.entrada {
-                                let percentual = entrada.bateria.percentual.min(100);
-                                desenho::bateria(ui, percentual);
-                                ui.label(RichText::new(format!("{percentual}%")).small());
-                            }
-                        },
-                    );
-                }
-                Conexao::Procurando => {
-                    ui.horizontal(|ui| {
-                        desenho::ponto(ui, tema::AMBAR, true);
-                        ui.label("Procurando o controle");
-                    });
-                }
-                Conexao::SemHid(_) => {
-                    ui.horizontal(|ui| {
-                        desenho::ponto(ui, tema::VERMELHO, false);
-                        ui.label("HID indisponível");
-                    });
-                }
+    ui.spacing_mut().item_spacing.x = 8.0;
+    match &estado.conexao {
+        Conexao::Conectado(aparelho) => {
+            if let Some(entrada) = &estado.entrada {
+                let percentual = entrada.bateria.percentual.min(100);
+                ui.label(RichText::new(format!("{percentual}%")).strong());
+                desenho::bateria(ui, percentual);
             }
-        });
+            ui.label(
+                RichText::new(nome_do_transporte(aparelho.transporte))
+                    .small()
+                    .color(p.texto_fraco),
+            );
+            ui.label(RichText::new(aparelho.nome).strong());
+            desenho::ponto(ui, tema::VERDE, false);
+            if aparelho.imaginario || demonstracao {
+                desenho::etiqueta(ui, "Demonstração", Some(tema::AMBAR));
+            }
+        }
+        Conexao::Procurando => {
+            ui.label(RichText::new("Controle desconectado").strong());
+            desenho::ponto(ui, tema::AMBAR, true);
+            if demonstracao {
+                desenho::etiqueta(ui, "Demonstração", Some(tema::AMBAR));
+            }
+        }
+        Conexao::SemHid(_) => {
+            ui.label(RichText::new("Sistema sem acesso a controles").strong());
+            desenho::ponto(ui, tema::VERMELHO, false);
+        }
+    }
 }
 
 const fn nome_do_estado_da_bateria(estado: EstadoDaBateria) -> &'static str {
@@ -561,6 +743,34 @@ const fn nome_do_estado_da_bateria(estado: EstadoDaBateria) -> &'static str {
         EstadoDaBateria::ForaDaFaixa => "fora da temperatura de carga",
         EstadoDaBateria::Desconhecido => "estado desconhecido",
     }
+}
+
+/// O anel em volta do que está em foco: grosso e na cor de destaque, para
+/// se ver do sofá. Vale para qualquer peça, pronta do egui ou desenhada aqui.
+/// `area` é onde as páginas aparecem: o anel não passa por cima das faixas.
+fn anel_do_foco(ctx: &egui::Context, area: egui::Rect, cor: Color32) {
+    if !ctx.input(|i| i.focused) {
+        return;
+    }
+    let Some(resposta) = ctx
+        .memory(|memoria| memoria.focused())
+        .and_then(|id| ctx.read_response(id))
+    else {
+        return;
+    };
+    let rect = resposta.rect.expand(4.0);
+    let raio = (rect.height() / 2.0).min(f32::from(tema::RAIO_DO_CARTAO) + 4.0);
+    ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::unique("anel-do-foco"),
+    ))
+    .with_clip_rect(area)
+    .rect_stroke(
+        rect,
+        raio,
+        egui::Stroke::new(3.0, cor),
+        egui::StrokeKind::Outside,
+    );
 }
 
 /// Quanto a barra de rolagem aparece, de 0 a 1, `desde` segundos depois da
@@ -628,6 +838,21 @@ impl eframe::App for Aplicativo {
                 self.ligacao.enviar(ParaOResidente::Encerrar);
             }
         }
+        self.navegar(ctx);
+        // O direcional apertado repete: o quadro da repetição não depende de
+        // o serviço avisar.
+        let (agora, em_foco) = ctx.input(|i| (i.time, i.focused));
+        if em_foco && let Some(espera) = self.leitor.proxima_repeticao(agora) {
+            ctx.request_repaint_after(Duration::from_secs_f64(espera));
+        }
+        // Janela grande, tudo maior.
+        let atual = ctx.zoom_factor();
+        if let Some(rect) = ctx.input(|i| i.viewport().inner_rect) {
+            let nova = ampliacao(rect.size() * atual);
+            if (nova - atual).abs() >= PASSO_DA_AMPLIACAO * 0.5 {
+                ctx.set_zoom_factor(nova);
+            }
+        }
         let estado = self.ligacao.estado();
         self.acompanhar_o_mudo(&estado);
         self.acompanhar_o_medidor(&estado);
@@ -653,25 +878,37 @@ impl eframe::App for Aplicativo {
         if agora < self.em_uso_ate {
             desenho::animar_ao_vivo(ui.ctx());
         }
+        self.atender_o_foco(ui.ctx());
         let p = tema::paleta(ui);
         tema::pintar_fundo(ui.painter(), ui.max_rect(), &p);
-        egui::Panel::left("navegacao")
+        // O conteúdo fica no meio da janela, e as faixas do alto e do pé se
+        // alinham com ele.
+        let margem = ((ui.max_rect().width() - LARGURA_DO_CONTEUDO) / 2.0)
+            .clamp(MARGEM_DO_CONTEUDO, 120.0) as i8;
+        let faixa = |cima: i8, baixo: i8| {
+            egui::Frame::new().inner_margin(egui::Margin {
+                left: margem,
+                right: margem,
+                top: cima,
+                bottom: baixo,
+            })
+        };
+        egui::Panel::top("situacao")
             .resizable(false)
             .show_separator_line(false)
-            .exact_size(LARGURA_DA_LATERAL)
-            .frame(
-                egui::Frame::new()
-                    .fill(p.lateral.gamma_multiply(if p.escura { 0.82 } else { 0.9 }))
-                    .stroke(egui::Stroke::new(1.0, p.borda))
-                    .inner_margin(egui::Margin::same(MARGEM_DA_LATERAL)),
-            )
-            .show(ui, |ui| self.lateral(ui, &estado));
-        egui::CentralPanel::default()
+            .frame(faixa(14, 10))
+            .show(ui, |ui| self.topo(ui, &estado));
+        egui::Panel::bottom("teclas")
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(faixa(10, 12).fill(p.fundo_base.gamma_multiply(0.6)))
+            .show(ui, |ui| self.rodape(ui, &estado));
+        let centro = egui::CentralPanel::default()
             .frame(egui::Frame::new().inner_margin(egui::Margin {
-                left: MARGEM_DO_CONTEUDO,
+                left: margem,
                 right: FOLGA_DA_BARRA,
-                top: 22,
-                bottom: 22,
+                top: 8,
+                bottom: 8,
             }))
             .show(ui, |ui| {
                 // Barra de rolagem fina, só depois de rolar ou com o ponteiro
@@ -682,15 +919,21 @@ impl eframe::App for Aplicativo {
                     ui.ctx().request_repaint_after(QUADRO_DA_ANIMACAO);
                 }
                 ui.spacing_mut().scroll = estilo_da_rolagem(a_vista);
+                // Cada página guarda a sua rolagem: voltar acha a tela como
+                // estava.
                 let saida = egui::ScrollArea::vertical()
+                    .id_salt(self.pagina.nome())
                     .auto_shrink(false)
                     .content_margin(egui::Margin {
-                        right: MARGEM_DO_CONTEUDO - FOLGA_DA_BARRA,
+                        right: margem - FOLGA_DA_BARRA,
                         ..egui::Margin::ZERO
                     })
                     .show(ui, |ui| {
-                        ui.set_max_width(ui.available_width().min(900.0));
+                        ui.set_max_width(ui.available_width().min(LARGURA_DO_CONTEUDO));
                         match self.pagina {
+                            Pagina::Inicio => self.pagina_inicio(ui, &estado),
+                            Pagina::Ajustes => self.pagina_ajustes(ui),
+                            Pagina::Atalhos => self.pagina_atalhos(ui, &estado),
                             Pagina::Controle => self.pagina_controle(ui, &estado),
                             Pagina::Luz => self.pagina_luz(ui, &estado),
                             Pagina::Gatilhos => self.pagina_gatilhos(ui, &estado),
@@ -701,6 +944,15 @@ impl eframe::App for Aplicativo {
                             Pagina::Configuracoes => self.pagina_configuracoes(ui, &estado),
                             Pagina::Sobre => self.pagina_sobre(ui),
                         }
+                        // O foco andou: a página rola até ele, com folga
+                        // para o anel.
+                        let foco = ui.ctx().memory(|memoria| memoria.focused());
+                        if foco != self.foco_visto {
+                            self.foco_visto = foco;
+                            if let Some(resposta) = foco.and_then(|id| ui.ctx().read_response(id)) {
+                                ui.scroll_to_rect(resposta.rect.expand(28.0), None);
+                            }
+                        }
                     });
                 let deslocamento = saida.state.clamped_offset().y;
                 if (deslocamento - self.ultima_rolagem.0).abs() > 0.5 {
@@ -708,6 +960,59 @@ impl eframe::App for Aplicativo {
                     ui.ctx().request_repaint();
                 }
             });
+        self.conferir_o_foco(ui.ctx());
+        anel_do_foco(ui.ctx(), centro.response.rect, p.destaque);
+    }
+
+    /// As teclas do controle que andam e escolhem entram como teclas do
+    /// teclado, e o egui faz o resto: as setas andam pelo foco, ou mudam a
+    /// barra em foco, e o Enter escolhe. Só com a janela em foco.
+    fn raw_input_hook(&mut self, ctx: &egui::Context, entrada: &mut egui::RawInput) {
+        let estado = self.ligacao.estado();
+        let agora = entrada.time.unwrap_or_else(|| ctx.input(|i| i.time));
+        // O controle de mentira da demonstração aperta as teclas sozinho: ele
+        // não navega, senão a janela andaria sem ninguém pedir.
+        let imaginario = matches!(&estado.conexao, Conexao::Conectado(a) if a.imaginario);
+        let comandos = self.leitor.comandos(
+            estado.entrada.as_ref(),
+            agora,
+            entrada.focused && !imaginario,
+        );
+        for comando in comandos {
+            let tecla = match comando {
+                Comando::Andar(direcao) => {
+                    // Sem foco não há de onde andar: o foco aparece primeiro.
+                    if ctx.memory(|memoria| memoria.focused()).is_none() {
+                        if self.foco_pedido == Foco::Nenhum {
+                            self.foco_pedido = Foco::Primeiro;
+                        }
+                        continue;
+                    }
+                    match direcao {
+                        Direcao::Cima => egui::Key::ArrowUp,
+                        Direcao::Baixo => egui::Key::ArrowDown,
+                        Direcao::Esquerda => egui::Key::ArrowLeft,
+                        Direcao::Direita => egui::Key::ArrowRight,
+                    }
+                }
+                Comando::Escolher => egui::Key::Enter,
+                // Com um menu aberto, ○ só fecha o menu.
+                Comando::Voltar if ctx.any_popup_open() => egui::Key::Escape,
+                outro => {
+                    self.comandos.push(outro);
+                    continue;
+                }
+            };
+            for pressed in [true, false] {
+                entrada.events.push(egui::Event::Key {
+                    key: tecla,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+        }
     }
 
     fn on_exit(&mut self) {
@@ -719,6 +1024,33 @@ impl eframe::App for Aplicativo {
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn a_janela_amplia_conforme_cresce_e_nunca_encolhe() {
+        assert!((ampliacao(TAMANHO_DA_JANELA) - 1.0).abs() < 1e-6);
+        assert!((ampliacao(MENOR_JANELA) - 1.0).abs() < 1e-6);
+        // 720p e 1080p em tela cheia.
+        assert!((ampliacao(egui::vec2(1280.0, 720.0)) - 1.0).abs() < 1e-6);
+        assert!((ampliacao(egui::vec2(1920.0, 1080.0)) - 1.5).abs() < 1e-6);
+        // Uma janela larga e baixa segue a altura.
+        assert!((ampliacao(egui::vec2(3000.0, 720.0)) - 1.0).abs() < 1e-6);
+        assert!((ampliacao(egui::vec2(8000.0, 4500.0)) - MAIOR_AMPLIACAO).abs() < 1e-6);
+    }
+
+    #[test]
+    fn toda_pagina_abre_pelo_nome() {
+        for pagina in Pagina::TODAS {
+            assert_eq!(
+                Pagina::TODAS
+                    .into_iter()
+                    .find(|p| p.nome().eq_ignore_ascii_case(pagina.nome())),
+                Some(pagina)
+            );
+        }
+        for pagina in Pagina::DOS_AJUSTES {
+            assert!(Pagina::TODAS.contains(&pagina));
+        }
+    }
 
     #[test]
     fn escondida_a_janela_so_acorda_com_o_que_a_bandeja_mostra() {

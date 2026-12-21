@@ -129,6 +129,246 @@ fn amostra_de_cor(ui: &mut Ui, cor: Color32, escolhida: bool) -> Response {
 }
 
 impl Aplicativo {
+    /// A central do controle: por onde se começa, com "Usar o PC" em foco.
+    pub(super) fn pagina_inicio(&mut self, ui: &mut Ui, estado: &Estado) {
+        let p = tema::paleta(ui);
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new("CENTRAL DO CONTROLE")
+                .size(12.5)
+                .strong()
+                .color(p.destaque),
+        );
+        ui.label(
+            RichText::new("O que você quer fazer?")
+                .size(32.0)
+                .strong()
+                .color(p.texto),
+        );
+        ui.add_space(12.0);
+        conectado(ui, estado);
+        if let Some(aviso) = &self.aviso_da_bandeja {
+            ui.colored_label(
+                tema::AMBAR,
+                format!("Sem ícone na bandeja ({aviso}). Fechar a janela encerra o aplicativo."),
+            );
+        }
+
+        let mut destino = None;
+        let espaco = ui.spacing().item_spacing.x;
+        if ui.available_width() + 0.5 >= 2.0 * MENOR_COLUNA + espaco {
+            ui.columns(2, |colunas| {
+                if let [esquerda, direita] = colunas {
+                    let do_mapa = self.mapa_do_controle(esquerda, estado);
+                    let das_acoes = self.acoes_do_inicio(direita);
+                    destino = das_acoes.or(do_mapa);
+                }
+            });
+        } else {
+            // Na janela estreita as ações vêm primeiro: são o que a pessoa
+            // veio fazer.
+            let das_acoes = self.acoes_do_inicio(ui);
+            ui.add_space(desenho::VAO_ENTRE_CARTOES);
+            destino = das_acoes.or(self.mapa_do_controle(ui, estado));
+        }
+        ui.add_space(desenho::VAO_ENTRE_CARTOES);
+        desenho::colunas_ou_empilhadas(ui, 2, MENOR_COLUNA, |coluna, indice| {
+            let (pagina, titulo) = if indice == 0 {
+                (Pagina::Controle, "Testar controle")
+            } else {
+                (Pagina::Atalhos, "Menu rápido")
+            };
+            if desenho::botao_grande(coluna, None, titulo, pagina.descricao(), false, 76.0)
+                .clicked()
+            {
+                destino = Some(pagina);
+            }
+        });
+        if let Some(pagina) = destino {
+            self.ir_para(ui.ctx(), pagina);
+        }
+    }
+
+    /// As ações do início, uma embaixo da outra. Devolve a página escolhida.
+    fn acoes_do_inicio(&mut self, ui: &mut Ui) -> Option<Pagina> {
+        let mut destino = None;
+        ui.spacing_mut().item_spacing.y = desenho::VAO_ENTRE_CARTOES;
+        let mouse = if self.mouse_ligado {
+            "Touchpad · Mouse ligado"
+        } else {
+            "Touchpad · Mouse desligado"
+        };
+        let usar = desenho::botao_grande(ui, None, "Usar o PC", mouse, true, 84.0);
+        self.foco_inicial(&usar);
+        if usar.clicked() {
+            destino = Some(Pagina::Touchpad);
+        }
+        // "Jogar" ainda mora em Configurações: a tela própria vem na etapa
+        // seguinte da issue 56.
+        let para_jogos = match self.desejado.para_jogos {
+            ParaJogos::Nenhum => "Os jogos veem o controle real".to_owned(),
+            outro => format!("Os jogos veem: {}", outro.nome()),
+        };
+        if desenho::botao_grande(ui, None, "Jogar", &para_jogos, false, 84.0).clicked() {
+            destino = Some(Pagina::Configuracoes);
+        }
+        if desenho::botao_grande(
+            ui,
+            None,
+            "Todos os ajustes",
+            Pagina::Ajustes.descricao(),
+            false,
+            84.0,
+        )
+        .clicked()
+        {
+            destino = Some(Pagina::Ajustes);
+        }
+        destino
+    }
+
+    /// O controle em 3D e, embaixo, os atalhos para o ajuste de cada parte
+    /// dele. Devolve a página escolhida.
+    fn mapa_do_controle(&mut self, ui: &mut Ui, estado: &Estado) -> Option<Pagina> {
+        let cor_da_luz = self.cor_da_luz(ui, estado);
+        self.vista3d.mostrar(
+            ui,
+            &Cena {
+                entrada: estado.entrada.as_ref(),
+                rastros: &self.rastros,
+                cor_da_luz,
+                leds_de_jogador: self.desejado.leds_de_jogador,
+                led_do_mudo: self.desejado.microfone_no_mudo,
+                botao_xbox: false,
+                inclinacao: [0.0; 2],
+                tremor: 0.0,
+                lado_do_tremor: 0.0,
+                largura_maxima: 400.0,
+                // Aqui as teclas navegam: o controle não gira atrás delas.
+                seguir_teclas: false,
+            },
+        );
+        let mut destino = None;
+        ui.horizontal_wrapped(|ui| {
+            for (rotulo, pagina) in [
+                ("Touchpad", Pagina::Touchpad),
+                ("Luz", Pagina::Luz),
+                ("L2 / R2", Pagina::Gatilhos),
+                ("Áudio", Pagina::Audio),
+                ("Movimento", Pagina::Sensores),
+            ] {
+                if ui.button(rotulo).clicked() {
+                    destino = Some(pagina);
+                }
+            }
+        });
+        destino
+    }
+
+    /// Todos os ajustes, por categoria.
+    pub(super) fn pagina_ajustes(&mut self, ui: &mut Ui) {
+        desenho::cabecalho(
+            ui,
+            "Todos os ajustes",
+            "Cada função do controle e do aplicativo.",
+        );
+        let espaco = ui.spacing().item_spacing.x;
+        let por_linha = (1..=3usize)
+            .rev()
+            .find(|n| {
+                let n = *n as f32;
+                ui.available_width() + 0.5 >= n * 240.0 + (n - 1.0) * espaco
+            })
+            .unwrap_or(1);
+        let mut destino = None;
+        for linha in Pagina::DOS_AJUSTES.chunks(por_linha) {
+            ui.columns(por_linha, |colunas| {
+                for (coluna, pagina) in colunas.iter_mut().zip(linha) {
+                    if desenho::botao_grande(
+                        coluna,
+                        Some(pagina.icone()),
+                        pagina.nome(),
+                        pagina.descricao(),
+                        false,
+                        80.0,
+                    )
+                    .clicked()
+                    {
+                        destino = Some(*pagina);
+                    }
+                }
+            });
+            ui.add_space(2.0);
+        }
+        if let Some(pagina) = destino {
+            self.ir_para(ui.ctx(), pagina);
+        }
+    }
+
+    /// O menu rápido: o que se quer mudar sem procurar, e a saída para quem
+    /// ficou sem mouse. Abre com □ de qualquer tela e fecha com □ ou ○.
+    pub(super) fn pagina_atalhos(&mut self, ui: &mut Ui, estado: &Estado) {
+        desenho::cabecalho(
+            ui,
+            "Menu rápido",
+            "Abre com □ de qualquer tela. ○ ou □ de novo voltam para onde você estava.",
+        );
+        let mut mudou = false;
+        cartao(ui, "", |ui| {
+            mudou |= desenho::linha_com_chave(
+                ui,
+                "Touchpad como mouse",
+                "Se o ponteiro sumiu, ligue aqui: esta chave se alcança só com o controle.",
+                &mut self.mouse_ligado,
+            );
+            if let Some(aviso) = &estado.aviso_do_mouse {
+                ui.colored_label(tema::AMBAR, aviso);
+            }
+            ui.add_space(6.0);
+            let mut microfone = !self.desejado.microfone_no_mudo;
+            if desenho::linha_com_chave(
+                ui,
+                "Microfone ligado",
+                "O botão de mudo do controle faz o mesmo.",
+                &mut microfone,
+            ) {
+                self.desejado.microfone_no_mudo = !microfone;
+                mudou = true;
+            }
+        });
+        if mudou {
+            self.aplicar();
+        }
+        ui.add_space(desenho::VAO_ENTRE_CARTOES);
+        let mut destino = None;
+        desenho::colunas_ou_empilhadas(ui, 3, 220.0, |coluna, indice| {
+            let (pagina, titulo, detalhe) = match indice {
+                0 => (
+                    Pagina::Touchpad,
+                    "Touchpad",
+                    "Sensibilidade, rolagem e clique",
+                ),
+                1 => (Pagina::Audio, "Áudio", "Som e microfone"),
+                _ => (
+                    Pagina::Configuracoes,
+                    "Controle para os jogos",
+                    "O que o jogo reconhece",
+                ),
+            };
+            if desenho::botao_grande(coluna, Some(pagina.icone()), titulo, detalhe, false, 76.0)
+                .clicked()
+            {
+                destino = Some(pagina);
+            }
+        });
+        ui.add_space(desenho::VAO_ENTRE_CARTOES);
+        if desenho::botao_grande(ui, None, "Voltar à tela anterior", "", true, 56.0).clicked() {
+            self.voltar(ui.ctx());
+        } else if let Some(pagina) = destino {
+            self.ir_para(ui.ctx(), pagina);
+        }
+    }
+
     pub(super) fn pagina_controle(&mut self, ui: &mut Ui, estado: &Estado) {
         // O aparelho fica na linha do título, à direita. A bateria fica no
         // resumo, embaixo.
@@ -328,7 +568,7 @@ impl Aplicativo {
             }
         });
         if let Some(pagina) = ir_para {
-            self.pagina = pagina;
+            self.ir_para(ui.ctx(), pagina);
         }
     }
 
@@ -584,6 +824,9 @@ impl Aplicativo {
         );
         let mut mudou = false;
         let imaginario = matches!(&estado.conexao, Conexao::Conectado(a) if a.imaginario);
+        // Sem controle, o aviso diz o que falta. Os ajustes seguem à mão: valem
+        // quando o controle voltar.
+        conectado(ui, estado);
 
         cartao(ui, "", |ui| {
             mudou |= desenho::linha_com_chave(
@@ -609,6 +852,17 @@ impl Aplicativo {
             desenho::touchpad(ui, &self.rastros, clicado, 560.0);
             if estado.entrada.is_none() {
                 nota(ui, "Sem controle conectado.");
+            } else if imaginario {
+                nota(
+                    ui,
+                    "Demonstração: os dedos são de mentira. O teste fica dentro desta página.",
+                );
+            } else {
+                nota(
+                    ui,
+                    "Deslize e toque no touchpad para testar. Com a chave desligada, o \
+                     ponteiro do sistema não se mexe.",
+                );
             }
         });
         ui.add_space(12.0);
