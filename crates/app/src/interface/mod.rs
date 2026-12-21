@@ -231,6 +231,9 @@ enum Foco {
     Qualquer,
     /// A pessoa voltou: o foco vai para onde estava.
     Em(egui::Id),
+    /// O foco não achou para onde andar em linha reta: vai para o lugar
+    /// seguinte (`true`) ou para o anterior, na ordem da página.
+    Vizinho(bool),
 }
 
 /// A janela do aplicativo.
@@ -248,6 +251,10 @@ pub struct Aplicativo {
     /// Onde o foco estava no último quadro, para rolar a página até ele
     /// quando muda.
     foco_visto: Option<egui::Id>,
+    /// Um passo para baixo (`true`) ou para cima que acabou de ser pedido, e
+    /// onde o foco estava. Se o foco não sair do lugar, ele vai pela ordem
+    /// da página ([`Foco::Vizinho`]).
+    passo_pedido: Option<(egui::Id, bool)>,
     /// As teclas do controle que navegam.
     leitor: navegacao::Leitor,
     /// O que o controle pediu e a janela ainda não atendeu.
@@ -363,6 +370,7 @@ impl Aplicativo {
             historico: Vec::new(),
             foco_pedido: Foco::Primeiro,
             foco_visto: None,
+            passo_pedido: None,
             leitor: navegacao::Leitor::default(),
             comandos: Vec::new(),
             tema,
@@ -618,6 +626,15 @@ impl Aplicativo {
                         memoria.move_focus(egui::FocusDirection::Next);
                     }
                 });
+                self.foco_pedido = Foco::Nenhum;
+            }
+            Foco::Vizinho(seguinte) => {
+                let direcao = if seguinte {
+                    egui::FocusDirection::Next
+                } else {
+                    egui::FocusDirection::Previous
+                };
+                ctx.memory_mut(|memoria| memoria.move_focus(direcao));
                 self.foco_pedido = Foco::Nenhum;
             }
             Foco::Primeiro | Foco::Nenhum => {}
@@ -968,6 +985,17 @@ impl eframe::App for Aplicativo {
     /// teclado, e o egui faz o resto: as setas andam pelo foco, ou mudam a
     /// barra em foco, e o Enter escolhe. Só com a janela em foco.
     fn raw_input_hook(&mut self, ctx: &egui::Context, entrada: &mut egui::RawInput) {
+        // O egui só anda em linha reta, dentro de um leque: de uma chave no
+        // canto direito ele não acha a barra que está embaixo, à esquerda. Se
+        // o passo do quadro anterior não tirou o foco do lugar, o foco segue
+        // pela ordem da página, e nenhum lugar fica sem caminho.
+        let foco = ctx.memory(|memoria| memoria.focused());
+        if let Some((de, seguinte)) = self.passo_pedido.take()
+            && foco == Some(de)
+            && self.foco_pedido == Foco::Nenhum
+        {
+            self.foco_pedido = Foco::Vizinho(seguinte);
+        }
         let estado = self.ligacao.estado();
         let agora = entrada.time.unwrap_or_else(|| ctx.input(|i| i.time));
         // O controle de mentira da demonstração aperta as teclas sozinho: ele
@@ -1012,6 +1040,26 @@ impl eframe::App for Aplicativo {
                     modifiers: egui::Modifiers::NONE,
                 });
             }
+        }
+        // Vale para o controle e para o teclado.
+        let passo = entrada.events.iter().find_map(|evento| match evento {
+            egui::Event::Key {
+                key: egui::Key::ArrowDown,
+                pressed: true,
+                modifiers,
+                ..
+            } if !modifiers.any() => Some(true),
+            egui::Event::Key {
+                key: egui::Key::ArrowUp,
+                pressed: true,
+                modifiers,
+                ..
+            } if !modifiers.any() => Some(false),
+            _ => None,
+        });
+        if let (Some(de), Some(seguinte)) = (foco, passo) {
+            self.passo_pedido = Some((de, seguinte));
+            ctx.request_repaint();
         }
     }
 
