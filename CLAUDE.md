@@ -4,7 +4,7 @@
 
 Software para usar os recursos do controle de PS5 (DualSense): luz, vibração, gatilhos adaptáveis, sensores e háptica. Tem de funcionar em Windows, Linux e macOS e é feito para distribuir a outras pessoas.
 
-**Nome (dono, 20/12/2026, #46):** DSR. Antes o projeto se chamava PS5-REVENGE. O repositório no GitHub passou a `limadmo/DSR` em 20/12/2026 (#48). O Project no GitHub e a pasta local seguem com o nome antigo até o dono mandar renomear.
+**Nome (dono, 20/12/2026, #46):** DSR. Antes o projeto se chamava PS5-REVENGE. O repositório no GitHub passou a `limadmo/DSR` em 20/12/2026 (#48). O Project no GitHub passou a se chamar DSR em 21/12/2026. No Mac a pasta local já é `DSR`; onde ela ainda tiver o nome antigo, segue assim até o dono mandar renomear.
 
 O que quem instala ganha (dono, 09/12/2026, registrado na #2):
 
@@ -60,7 +60,7 @@ A última linha prova que o núcleo compila sem biblioteca padrão.
 O projeto é conduzido pelo GitHub (decisão do dono, 08/12/2026):
 
 - Repositório: `limadmo/DSR` (privado).
-- Project: "PS5-REVENGE", número 3 do usuário `limadmo` — https://github.com/users/limadmo/projects/3
+- Project: "DSR", número 3 do usuário `limadmo` — https://github.com/users/limadmo/projects/3
 
 ## Regra: tudo é catalogado no Project
 
