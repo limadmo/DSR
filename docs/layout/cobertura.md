@@ -22,4 +22,3 @@ Leitura estática de `c5f5cf8`, em `crates/app/src/interface/paginas.rs`. A colu
 | P1 | Separar o estado do serviço da conexão do DualSense para orientar a recuperação. | Simular serviço indisponível e serviço ativo sem controle. Só o segundo caso orienta o pareamento. Ao reconectar, o aviso desaparece sem reabrir a janela. |
 | P2 | Criar perfis por jogo, já anunciados em Sobre, para evitar reconfiguração manual. | Associar cores e efeitos distintos a dois jogos. Alternar entre eles e conferir L2, R2 e luz. Ao fechar ambos, restaurar os ajustes globais. |
 | P2 | Implementar o atalho de mouse anunciado em Sobre. | Acionar a combinação duas vezes. Controle e Touchpad mostram ligado e depois desligado, com uma mudança por acionamento. |
-
