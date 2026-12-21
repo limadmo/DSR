@@ -353,6 +353,8 @@ pub struct Aplicativo {
     voltas: u8,
     /// A janela já está fechando: o residente já sabe, se era para saber.
     fechando: bool,
+    /// Encerrar foi escolhido uma vez no Menu rápido e espera a confirmação.
+    encerrar_pedido: bool,
     /// Fechar a janela deixa o aplicativo na bandeja (chave da página
     /// Configurações). Desligada, fechar encerra.
     manter_na_bandeja: bool,
@@ -463,6 +465,7 @@ impl Aplicativo {
             aviso_do_inicio,
             voltas: 0,
             fechando: false,
+            encerrar_pedido: false,
             manter_na_bandeja: demonstracao || preferencias::manter_na_bandeja(),
             aviso_da_escolha_da_bandeja: None,
             ultima_rolagem: (0.0, f64::NEG_INFINITY),
@@ -636,10 +639,23 @@ impl Aplicativo {
             }
         });
         self.pagina = pagina;
+        self.encerrar_pedido = false;
         self.caminho.clear();
         self.foco_pedido = foco;
         self.quadros_devidos = QUADROS_PARA_O_FOCO_ASSENTAR;
         ctx.request_repaint();
+    }
+
+    /// Fecha a janela a pedido do Menu rápido. Com `encerrar`, o aplicativo
+    /// inteiro termina; sem, o residente segue cuidando do controle, qualquer
+    /// que seja a chave "manter na bandeja".
+    fn fechar_a_janela(&mut self, ctx: &egui::Context, encerrar: bool) {
+        self.fechando = true;
+        self.aplicar_o_que_mudou();
+        if encerrar {
+            self.ligacao.enviar(ParaOResidente::Encerrar);
+        }
+        ctx.send_viewport_cmd(ViewportCommand::Close);
     }
 
     /// Mostra um aviso curto no pé da janela.

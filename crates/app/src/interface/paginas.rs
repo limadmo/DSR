@@ -128,6 +128,17 @@ fn amostra_de_cor(ui: &mut Ui, cor: Color32, escolhida: bool) -> Response {
     resposta.on_hover_cursor(CursorIcon::PointingHand)
 }
 
+/// O que se pede da janela pelo Menu rápido.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PedidoDaJanela {
+    /// Entrar na tela cheia (`true`) ou sair dela.
+    TelaCheia(bool),
+    /// Fechar a janela; o residente segue.
+    Fechar,
+    /// Encerrar o aplicativo inteiro.
+    Encerrar,
+}
+
 impl Aplicativo {
     /// A central do controle: por onde se começa, com "Usar o PC" em foco.
     pub(super) fn pagina_inicio(&mut self, ui: &mut Ui, estado: &Estado) {
@@ -363,9 +374,75 @@ impl Aplicativo {
         ui.add_space(desenho::VAO_ENTRE_CARTOES);
         if desenho::botao_grande(ui, None, "Voltar à tela anterior", "", true, 56.0).clicked() {
             self.voltar(ui.ctx());
-        } else if let Some(pagina) = destino {
-            self.ir_para(ui.ctx(), pagina);
+            return;
         }
+        ui.add_space(desenho::VAO_ENTRE_CARTOES);
+        let janela = self.janela_pelo_controle(ui);
+        if let Some(pagina) = destino {
+            self.ir_para(ui.ctx(), pagina);
+        } else if let Some(pedido) = janela {
+            self.atender_a_janela(ui.ctx(), pedido);
+        }
+    }
+
+    /// A janela, só com o controle: em tela cheia os botões de fechar e
+    /// minimizar do sistema somem, e sem ponteiro não havia como sair.
+    fn janela_pelo_controle(&self, ui: &mut Ui) -> Option<PedidoDaJanela> {
+        let p = tema::paleta(ui);
+        ui.label(RichText::new("Janela").strong().size(17.0).color(p.texto));
+        let cheia = ui.input(|i| i.viewport().fullscreen.unwrap_or(false));
+        let mut pedido = None;
+        desenho::colunas_ou_empilhadas(ui, 3, 220.0, |coluna, indice| {
+            let (este, titulo, detalhe) = match indice {
+                0 if cheia => (
+                    PedidoDaJanela::TelaCheia(false),
+                    "Sair da tela cheia",
+                    "Volta a ser uma janela",
+                ),
+                0 => (
+                    PedidoDaJanela::TelaCheia(true),
+                    "Tela cheia",
+                    "A janela toma a tela toda",
+                ),
+                1 => (
+                    PedidoDaJanela::Fechar,
+                    "Fechar a janela",
+                    "O DSR segue cuidando do controle",
+                ),
+                _ if self.encerrar_pedido => (
+                    PedidoDaJanela::Encerrar,
+                    "Encerrar mesmo?",
+                    "Escolha de novo para confirmar",
+                ),
+                _ => (
+                    PedidoDaJanela::Encerrar,
+                    "Encerrar o DSR",
+                    "Fecha tudo, e o controle fica sem o DSR",
+                ),
+            };
+            if desenho::botao_grande(coluna, None, titulo, detalhe, false, 76.0).clicked() {
+                pedido = Some(este);
+            }
+        });
+        pedido
+    }
+
+    /// Faz o que foi pedido em [`Self::janela_pelo_controle`]. Encerrar pede
+    /// uma segunda escolha, para um aperto sem querer não fechar tudo.
+    fn atender_a_janela(&mut self, ctx: &egui::Context, pedido: PedidoDaJanela) {
+        let confirmado = std::mem::take(&mut self.encerrar_pedido);
+        match pedido {
+            PedidoDaJanela::TelaCheia(cheia) => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(cheia));
+            }
+            PedidoDaJanela::Fechar => self.fechar_a_janela(ctx, false),
+            PedidoDaJanela::Encerrar if confirmado => self.fechar_a_janela(ctx, true),
+            PedidoDaJanela::Encerrar => {
+                self.encerrar_pedido = true;
+                self.avisar(ctx, "Escolha Encerrar de novo para confirmar");
+            }
+        }
+        ctx.request_repaint();
     }
 
     pub(super) fn pagina_controle(&mut self, ui: &mut Ui, estado: &Estado) {

@@ -4,6 +4,8 @@ Proposta para [#56](https://github.com/limadmo/DSR/issues/56) baseada em c5f5cf8
 
 Mudança de 21/12/2026, pedida pelo dono no teste com o controle: a faixa do alto não tem mais a marca DSR nem a linha "Central do controle". O título da tela fica na mesma linha da situação do controle (DualSense, Bluetooth e bateria). As capturas em imagens/ são de antes dessa mudança.
 
+Também de 21/12/2026: o Menu rápido ganhou o grupo Janela (sair da tela cheia, fechar a janela e encerrar o DSR com confirmação), porque em tela cheia os botões do sistema somem e não havia como sair só com o controle.
+
 Na mesma data o dono mandou eliminar do projeto o modo de conversa (telefone, confirmação e chamada pelo WhatsApp): saíram as três telas, as capturas e os atalhos que levavam a elas.
 
 ![Central do controle](imagens/inicio.png)
