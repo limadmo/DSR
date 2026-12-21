@@ -1045,6 +1045,9 @@ const fn nome_do_estado_da_bateria(estado: EstadoDaBateria) -> &'static str {
     }
 }
 
+/// Distância entre a peça em foco e o anel em volta dela.
+const FOLGA_DO_ANEL: f32 = 3.0;
+
 /// O anel em volta do que está em foco: grosso e na cor de destaque, para
 /// se ver do sofá. Vale para qualquer peça, pronta do egui ou desenhada aqui.
 /// `area` é onde as páginas aparecem: o anel não passa por cima das faixas.
@@ -1058,8 +1061,11 @@ fn anel_do_foco(ctx: &egui::Context, area: egui::Rect, cor: Color32) {
     else {
         return;
     };
-    let rect = resposta.rect.expand(4.0);
-    let raio = (rect.height() / 2.0).min(f32::from(tema::RAIO_DO_CARTAO) + 4.0);
+    // O anel acompanha o formato da peça: mesma curva nos cantos, só que
+    // mais para fora. Cantos de raios diferentes davam dois contornos que
+    // não se casavam.
+    let rect = resposta.rect.expand(FOLGA_DO_ANEL);
+    let raio = (desenho::raio_da_peca(ctx, resposta.id) + FOLGA_DO_ANEL).min(rect.height() / 2.0);
     ctx.layer_painter(egui::LayerId::new(
         egui::Order::Foreground,
         egui::Id::unique("anel-do-foco"),

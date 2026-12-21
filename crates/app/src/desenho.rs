@@ -132,6 +132,7 @@ pub fn cartao_de_resumo(
         Sense::hover()
     };
     let (rect, resposta) = ui.allocate_exact_size(vec2(largura, ALTURA_DO_RESUMO), sentido);
+    anotar_o_raio(ui, resposta.id, f32::from(tema::RAIO_DO_CARTAO));
     let sobre = clicavel && resposta.hovered();
     let t = ui
         .ctx()
@@ -238,6 +239,7 @@ pub fn botao_grande(
             .map_or(0.0, |g| VAO + g.size().y);
     let altura = (altura_do_texto + 2.0 * MARGEM.y).max(altura_minima);
     let (rect, resposta) = ui.allocate_exact_size(vec2(largura, altura), Sense::click());
+    anotar_o_raio(ui, resposta.id, f32::from(tema::RAIO_DO_CARTAO));
     resposta.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), titulo));
     if ui.is_rect_visible(rect) {
         let aceso = resposta.hovered() || resposta.has_focus();
@@ -390,6 +392,19 @@ pub fn deslizante(ui: &mut Ui, deslizante: egui::Slider<'_>, nome: &str) -> Resp
         ui.add(deslizante.text(nome))
     })
     .inner
+}
+
+/// Anota o raio dos cantos de uma peça própria, para o anel do foco
+/// acompanhar o mesmo formato ([`raio_da_peca`]).
+pub fn anotar_o_raio(ui: &Ui, id: Id, raio: f32) {
+    ui.data_mut(|dados| dados.insert_temp(id.with("raio-dos-cantos"), raio));
+}
+
+/// O raio dos cantos da peça `id`: o que ela anotou, ou o das peças prontas
+/// do egui (botões, caixas e barras), que é o do tema.
+pub fn raio_da_peca(ctx: &egui::Context, id: Id) -> f32 {
+    ctx.data(|dados| dados.get_temp(id.with("raio-dos-cantos")))
+        .unwrap_or_else(|| f32::from(ctx.global_style().visuals.widgets.inactive.corner_radius.nw))
 }
 
 /// Onde fica guardado o título da tela aberta, de um quadro para o outro.
@@ -580,6 +595,8 @@ pub fn etiqueta(ui: &mut Ui, texto: &str, cor: Option<Color32>) {
 pub fn chave(ui: &mut Ui, ligado: &mut bool) -> Response {
     let tamanho = vec2(46.0, 26.0);
     let (rect, mut resposta) = ui.allocate_exact_size(tamanho, Sense::click());
+    // A chave é uma pílula: o anel também.
+    anotar_o_raio(ui, resposta.id, tamanho.y / 2.0);
     if resposta.clicked() {
         *ligado = !*ligado;
         resposta.mark_changed();
@@ -685,6 +702,7 @@ pub fn cartao_de_tema(ui: &mut Ui, tema_do_cartao: Tema, selecionado: bool) -> R
     let amostra = tema_do_cartao.paleta(ui.ctx().system_theme() == Some(egui::Theme::Dark));
     let largura = ui.available_width();
     let (rect, resposta) = ui.allocate_exact_size(vec2(largura, 132.0), Sense::click());
+    anotar_o_raio(ui, resposta.id, f32::from(tema::RAIO_DO_CARTAO));
     let t_sel = ui
         .ctx()
         .animate_bool_with_time(resposta.id.with("sel"), selecionado, 0.2);
