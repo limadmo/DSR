@@ -71,6 +71,9 @@ const MAIOR_AMPLIACAO: f32 = 2.0;
 const PASSO_DA_AMPLIACAO: f32 = 0.05;
 /// Quanto o modo TV amplia além do que a janela pediria.
 const AMPLIACAO_DA_TV: f32 = 1.25;
+/// Quantos quadros seguidos a janela desenha depois de um comando ou de um
+/// pedido de foco, para o foco assentar e o anel aparecer.
+const QUADROS_PARA_O_FOCO_ASSENTAR: u8 = 4;
 /// Por quantos quadros se tenta devolver o foco depois de a ampliação mudar.
 const QUADROS_PARA_DEVOLVER_O_FOCO: u8 = 6;
 /// Por quanto tempo um aviso fica no pé da janela, em segundos.
@@ -290,6 +293,11 @@ pub struct Aplicativo {
     /// Onde o foco estava no último quadro, para rolar a página até ele
     /// quando muda.
     foco_visto: Option<egui::Id>,
+    /// Quadros que a janela ainda deve a si mesma. O foco leva alguns quadros
+    /// para assentar (pedido, passo, anel), e numa tela parada ninguém mais
+    /// pede quadro: sem isto a tela ficava sem foco, e o controle sem
+    /// resposta, até o ponteiro passar por cima da janela.
+    quadros_devidos: u8,
     /// O foco de antes de o tamanho das coisas mudar, e por quantos quadros
     /// ainda se tenta devolvê-lo: a troca de ampliação solta o foco.
     foco_a_devolver: Option<(egui::Id, u8)>,
@@ -424,6 +432,7 @@ impl Aplicativo {
             historico: Vec::new(),
             foco_pedido: Foco::Primeiro,
             foco_visto: None,
+            quadros_devidos: QUADROS_PARA_O_FOCO_ASSENTAR,
             foco_a_devolver: None,
             passo_pedido: None,
             modo: if demonstracao {
@@ -638,6 +647,7 @@ impl Aplicativo {
         });
         self.pagina = pagina;
         self.foco_pedido = foco;
+        self.quadros_devidos = QUADROS_PARA_O_FOCO_ASSENTAR;
         ctx.request_repaint();
     }
 
@@ -1158,6 +1168,18 @@ impl eframe::App for Aplicativo {
         });
         if let (Some(de), Some(seguinte)) = (foco, passo) {
             self.passo_pedido = Some((de, seguinte));
+        }
+        // Tecla, comando do controle ou foco por assentar: a janela desenha
+        // mais alguns quadros por conta própria.
+        let tecla = entrada
+            .events
+            .iter()
+            .any(|evento| matches!(evento, egui::Event::Key { .. }));
+        if tecla || !self.comandos.is_empty() || self.foco_pedido != Foco::Nenhum {
+            self.quadros_devidos = QUADROS_PARA_O_FOCO_ASSENTAR;
+        }
+        if self.quadros_devidos > 0 {
+            self.quadros_devidos -= 1;
             ctx.request_repaint();
         }
     }
