@@ -159,7 +159,7 @@ impl Aplicativo {
         desenho::cabecalho(
             ui,
             "Teclado na TV",
-            "Escreva com o direcional e ✕. O texto fica aqui até você copiar.",
+            "Escreva com o direcional e a tecla xis. O texto fica aqui até você copiar.",
         );
         visor(ui, &self.texto, "Escreva com as teclas abaixo");
         ui.add_space(4.0);

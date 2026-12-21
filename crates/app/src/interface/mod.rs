@@ -71,6 +71,8 @@ const MAIOR_AMPLIACAO: f32 = 2.0;
 const PASSO_DA_AMPLIACAO: f32 = 0.05;
 /// Quanto o modo TV amplia além do que a janela pediria.
 const AMPLIACAO_DA_TV: f32 = 1.25;
+/// Por quantos quadros se tenta devolver o foco depois de a ampliação mudar.
+const QUADROS_PARA_DEVOLVER_O_FOCO: u8 = 6;
 /// Por quanto tempo um aviso fica no pé da janela, em segundos.
 const DURACAO_DO_AVISO: f64 = 4.0;
 /// Vão entre a barra fina de rolagem e a borda da janela.
@@ -288,6 +290,9 @@ pub struct Aplicativo {
     /// Onde o foco estava no último quadro, para rolar a página até ele
     /// quando muda.
     foco_visto: Option<egui::Id>,
+    /// O foco de antes de o tamanho das coisas mudar, e por quantos quadros
+    /// ainda se tenta devolvê-lo: a troca de ampliação solta o foco.
+    foco_a_devolver: Option<(egui::Id, u8)>,
     /// Um passo para baixo (`true`) ou para cima que acabou de ser pedido, e
     /// onde o foco estava. Se o foco não sair do lugar, ele vai pela ordem
     /// da página ([`Foco::Vizinho`]).
@@ -419,6 +424,7 @@ impl Aplicativo {
             historico: Vec::new(),
             foco_pedido: Foco::Primeiro,
             foco_visto: None,
+            foco_a_devolver: None,
             passo_pedido: None,
             modo: if demonstracao {
                 Modo::Automatico
@@ -687,6 +693,15 @@ impl Aplicativo {
 
     /// Põe o foco onde foi pedido. Roda antes de a página ser desenhada.
     fn atender_o_foco(&mut self, ctx: &egui::Context) {
+        if let Some((id, quadros)) = self.foco_a_devolver {
+            ctx.memory_mut(|memoria| {
+                if memoria.focused().is_none() {
+                    memoria.request_focus(id);
+                }
+            });
+            self.foco_a_devolver = quadros.checked_sub(1).filter(|q| *q > 0).map(|q| (id, q));
+            ctx.request_repaint();
+        }
         match self.foco_pedido {
             Foco::Em(id) => {
                 ctx.memory_mut(|memoria| memoria.request_focus(id));
@@ -944,6 +959,9 @@ impl eframe::App for Aplicativo {
         if let Some(rect) = ctx.input(|i| i.viewport().inner_rect) {
             let nova = ampliacao(rect.size() * atual, self.modo);
             if (nova - atual).abs() >= PASSO_DA_AMPLIACAO * 0.5 {
+                if let Some(foco) = ctx.memory(|memoria| memoria.focused()) {
+                    self.foco_a_devolver = Some((foco, QUADROS_PARA_DEVOLVER_O_FOCO));
+                }
                 ctx.set_zoom_factor(nova);
             }
         }

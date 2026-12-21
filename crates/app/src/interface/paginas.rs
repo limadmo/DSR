@@ -1308,21 +1308,21 @@ impl Aplicativo {
             let Some(modo) = Modo::TODOS.get(indice).copied() else {
                 return;
             };
-            if desenho::botao_grande(
+            let resposta = desenho::botao_grande(
                 coluna,
                 None,
                 modo.nome(),
                 modo.descricao(),
                 self.modo == modo,
                 76.0,
-            )
-            .clicked()
-            {
+            );
+            if resposta.clicked() {
                 escolhido = Some(modo);
             }
         });
         if let Some(modo) = escolhido.filter(|modo| *modo != self.modo) {
             self.modo = modo;
+
             // Na demonstração a escolha vale só até fechar.
             self.aviso_do_modo = if self.demonstracao {
                 None
@@ -1686,7 +1686,7 @@ impl Aplicativo {
                     "Luz, LEDs de jogador e gatilhos adaptáveis.",
                     "Sensores ao vivo, bateria e teste de vibração.",
                     "Áudio do controle e, no Windows, o som do PC no alto-falante dele.",
-                    "Uso do sofá: direcional, ✕, ○, △ e □ navegam pela janela.",
+                    "Uso do sofá: direcional, xis, ○, △ e □ navegam pela janela.",
                 ],
             );
         });
