@@ -392,37 +392,50 @@ pub fn deslizante(ui: &mut Ui, deslizante: egui::Slider<'_>, nome: &str) -> Resp
     .inner
 }
 
-/// Título e subtítulo de uma página.
-pub fn cabecalho(ui: &mut Ui, titulo: &str, subtitulo: &str) {
-    let p = tema::paleta(ui);
-    ui.add_space(4.0);
-    ui.label(RichText::new(titulo).size(32.0).strong().color(p.texto));
-    ui.label(RichText::new(subtitulo).size(15.0).color(p.texto_fraco));
-    ui.add_space(12.0);
+/// Onde fica guardado o título da tela aberta, de um quadro para o outro.
+fn id_do_titulo() -> egui::Id {
+    egui::Id::unique("titulo-da-tela")
 }
 
-/// Cabeçalho com algo à direita do título, como o aparelho e a bateria. Se a
-/// janela for estreita demais para os dois, o lado desce para baixo do
-/// título.
+/// O título da tela aberta, como a página o deu no último quadro. Quem o
+/// mostra é a faixa do alto, na mesma linha da situação do controle: assim o
+/// título não gasta uma linha só para ele.
+pub fn titulo_da_tela(ctx: &egui::Context) -> Option<String> {
+    ctx.data(|dados| dados.get_temp(id_do_titulo()))
+}
+
+/// Título e subtítulo de uma página. O título vai para a faixa do alto
+/// ([`titulo_da_tela`]); aqui só aparece o subtítulo, se houver.
+pub fn cabecalho(ui: &mut Ui, titulo: &str, subtitulo: &str) {
+    let p = tema::paleta(ui);
+    ui.data_mut(|dados| dados.insert_temp(id_do_titulo(), titulo.to_owned()));
+    if !subtitulo.is_empty() {
+        ui.label(RichText::new(subtitulo).size(15.0).color(p.texto_fraco));
+        ui.add_space(12.0);
+    }
+}
+
+/// Cabeçalho com algo à direita do subtítulo. O título vai para a faixa do
+/// alto, como em [`cabecalho`]. Se a janela for estreita demais para os dois,
+/// o lado desce para baixo do subtítulo.
 pub fn cabecalho_com_lado(ui: &mut Ui, titulo: &str, subtitulo: &str, lado: impl FnOnce(&mut Ui)) {
     let p = tema::paleta(ui);
-    let fonte = FontId::proportional(32.0);
-    let largura_do_titulo = ui
+    ui.data_mut(|dados| dados.insert_temp(id_do_titulo(), titulo.to_owned()));
+    let fonte = FontId::proportional(15.0);
+    let largura_do_subtitulo = ui
         .painter()
-        .layout_no_wrap(titulo.to_owned(), fonte, p.texto)
+        .layout_no_wrap(subtitulo.to_owned(), fonte, p.texto_fraco)
         .size()
         .x;
-    ui.add_space(4.0);
     lados_ou_empilhados(
         ui,
         "cabecalho",
-        largura_do_titulo,
+        largura_do_subtitulo,
         |ui| {
-            ui.label(RichText::new(titulo).size(32.0).strong().color(p.texto));
+            ui.label(RichText::new(subtitulo).size(15.0).color(p.texto_fraco));
         },
         lado,
     );
-    ui.label(RichText::new(subtitulo).size(15.0).color(p.texto_fraco));
     ui.add_space(12.0);
 }
 

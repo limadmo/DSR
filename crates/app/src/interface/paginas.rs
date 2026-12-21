@@ -131,21 +131,7 @@ fn amostra_de_cor(ui: &mut Ui, cor: Color32, escolhida: bool) -> Response {
 impl Aplicativo {
     /// A central do controle: por onde se começa, com "Usar o PC" em foco.
     pub(super) fn pagina_inicio(&mut self, ui: &mut Ui, estado: &Estado) {
-        let p = tema::paleta(ui);
-        ui.add_space(4.0);
-        ui.label(
-            RichText::new("CENTRAL DO CONTROLE")
-                .size(12.5)
-                .strong()
-                .color(p.destaque),
-        );
-        ui.label(
-            RichText::new("O que você quer fazer?")
-                .size(32.0)
-                .strong()
-                .color(p.texto),
-        );
-        ui.add_space(12.0);
+        desenho::cabecalho(ui, "O que você quer fazer?", "");
         conectado(ui, estado);
         if let Some(aviso) = &self.aviso_da_bandeja {
             ui.colored_label(
@@ -222,16 +208,15 @@ impl Aplicativo {
         {
             destino = Some(Pagina::Telefone);
         }
-        if desenho::botao_grande(
+        let todos = desenho::botao_grande(
             ui,
             None,
             "Todos os ajustes",
             Pagina::Ajustes.descricao(),
             false,
             84.0,
-        )
-        .clicked()
-        {
+        );
+        if todos.clicked() {
             destino = Some(Pagina::Ajustes);
         }
         destino
@@ -241,7 +226,10 @@ impl Aplicativo {
     /// dele. Devolve a página escolhida.
     fn mapa_do_controle(&mut self, ui: &mut Ui, estado: &Estado) -> Option<Pagina> {
         let cor_da_luz = self.cor_da_luz(ui, estado);
-        self.vista3d.mostrar(
+        // No Início o controle é o desenho plano, parado: mostra as teclas
+        // apertadas, os toques e o curso de L2 e R2 em barra. O modelo em
+        // três dimensões, que gira atrás das teclas, fica em Testar controle.
+        desenho::controle(
             ui,
             &Cena {
                 entrada: estado.entrada.as_ref(),

@@ -71,6 +71,8 @@ const MAIOR_AMPLIACAO: f32 = 2.0;
 const PASSO_DA_AMPLIACAO: f32 = 0.05;
 /// Quanto o modo TV amplia além do que a janela pediria.
 const AMPLIACAO_DA_TV: f32 = 1.25;
+/// Quantos quadros a ampliação fica quieta antes de ser conferida de novo.
+const QUADROS_PARA_A_AMPLIACAO_ASSENTAR: u8 = 4;
 /// Quantos quadros seguidos a janela desenha depois de um comando ou de um
 /// pedido de foco, para o foco assentar e o anel aparecer.
 const QUADROS_PARA_O_FOCO_ASSENTAR: u8 = 4;
@@ -273,9 +275,6 @@ enum Foco {
     Qualquer,
     /// A pessoa voltou: o foco vai para onde estava.
     Em(egui::Id),
-    /// O foco não achou para onde andar em linha reta: vai para o lugar
-    /// seguinte (`true`) ou para o anterior, na ordem da página.
-    Vizinho(bool),
 }
 
 /// A janela do aplicativo.
@@ -293,6 +292,14 @@ pub struct Aplicativo {
     /// Onde o foco estava no último quadro, para rolar a página até ele
     /// quando muda.
     foco_visto: Option<egui::Id>,
+    /// Por onde o foco andou nesta tela, para a direção contrária voltar
+    /// pelo mesmo caminho.
+    caminho: Vec<Passo>,
+    /// Há quantos quadros a ampliação não muda. O tamanho da janela que
+    /// chega num quadro foi medido com a ampliação do quadro anterior: logo
+    /// depois de uma troca a conta sai errada, e trocar de novo em cima dela
+    /// fazia a tela ir e vir sem parar com a janela maximizada.
+    quadros_da_ampliacao: u8,
     /// Quadros que a janela ainda deve a si mesma. O foco leva alguns quadros
     /// para assentar (pedido, passo, anel), e numa tela parada ninguém mais
     /// pede quadro: sem isto a tela ficava sem foco, e o controle sem
@@ -301,10 +308,6 @@ pub struct Aplicativo {
     /// O foco de antes de o tamanho das coisas mudar, e por quantos quadros
     /// ainda se tenta devolvê-lo: a troca de ampliação solta o foco.
     foco_a_devolver: Option<(egui::Id, u8)>,
-    /// Um passo para baixo (`true`) ou para cima que acabou de ser pedido, e
-    /// onde o foco estava. Se o foco não sair do lugar, ele vai pela ordem
-    /// da página ([`Foco::Vizinho`]).
-    passo_pedido: Option<(egui::Id, bool)>,
     /// De que distância a janela é usada: escolha da página Aparência.
     modo: Modo,
     /// Problema ao guardar o modo.
@@ -432,9 +435,10 @@ impl Aplicativo {
             historico: Vec::new(),
             foco_pedido: Foco::Primeiro,
             foco_visto: None,
+            caminho: Vec::new(),
+            quadros_da_ampliacao: 0,
             quadros_devidos: QUADROS_PARA_O_FOCO_ASSENTAR,
             foco_a_devolver: None,
-            passo_pedido: None,
             modo: if demonstracao {
                 Modo::Automatico
             } else {
@@ -646,6 +650,7 @@ impl Aplicativo {
             }
         });
         self.pagina = pagina;
+        self.caminho.clear();
         self.foco_pedido = foco;
         self.quadros_devidos = QUADROS_PARA_O_FOCO_ASSENTAR;
         ctx.request_repaint();
@@ -663,6 +668,80 @@ impl Aplicativo {
         if self.foco_pedido == Foco::Primeiro {
             resposta.request_focus();
             self.foco_pedido = Foco::Nenhum;
+        }
+    }
+
+    /// Anda com o foco para a seta apertada, no controle ou no teclado.
+    ///
+    /// Quem escolhe o vizinho é [`vizinho`], e não o egui: a escolha dele pela
+    /// geometria pulava peças e não voltava pelo mesmo caminho. Além disso,
+    /// cada passo em linha reta fica anotado, e a seta contrária o desfaz:
+    /// de A para a direita chega-se a B, e de B para a esquerda volta-se a A,
+    /// mesmo que haja outra peça mais perto.
+    fn andar_com_o_foco(
+        &mut self,
+        ctx: &egui::Context,
+        foco: Option<egui::Id>,
+        entrada: &mut egui::RawInput,
+    ) {
+        let seta = entrada.events.iter().find_map(|evento| match evento {
+            egui::Event::Key {
+                key,
+                pressed: true,
+                modifiers,
+                ..
+            } if !modifiers.any() && seta_contraria(*key).is_some() => Some(*key),
+            _ => None,
+        });
+        let (Some(seta), Some(atual)) = (seta, foco) else {
+            return;
+        };
+        // Num menu aberto ou num campo de texto, as setas são deles.
+        if ctx.any_popup_open() || ctx.text_edit_focused() {
+            return;
+        }
+        // Numa barra de valor, esquerda e direita mudam o valor.
+        let de_lado = matches!(seta, egui::Key::ArrowLeft | egui::Key::ArrowRight);
+        let barra = ctx
+            .read_response(atual)
+            .is_some_and(|resposta| resposta.sense.senses_drag());
+        if de_lado && barra {
+            self.caminho.clear();
+            return;
+        }
+        // Daqui em diante a seta é atendida aqui: o egui não a vê.
+        entrada
+            .events
+            .retain(|evento| !matches!(evento, egui::Event::Key { key, .. } if *key == seta));
+        // O foco foi para outro lugar por outro meio (ponteiro, troca de
+        // foco pedida pela tela): o caminho anotado não vale mais.
+        if self.caminho.last().is_some_and(|topo| topo.para != atual) {
+            self.caminho.clear();
+        }
+        if let Some(topo) = self.caminho.last()
+            && seta_contraria(topo.seta) == Some(seta)
+        {
+            self.foco_pedido = Foco::Em(topo.de);
+            self.caminho.pop();
+            return;
+        }
+        let Some((para, reto)) = vizinho(ctx, atual, seta) else {
+            return;
+        };
+        self.foco_pedido = Foco::Em(para);
+        if reto {
+            if self.caminho.len() >= MAIOR_CAMINHO {
+                self.caminho.remove(0);
+            }
+            self.caminho.push(Passo {
+                de: atual,
+                seta,
+                para,
+            });
+        } else {
+            // O salto na diagonal não se desfaz com a seta contrária: dali a
+            // seta contrária segue o vizinho natural.
+            self.caminho.clear();
         }
     }
 
@@ -725,15 +804,6 @@ impl Aplicativo {
                 });
                 self.foco_pedido = Foco::Nenhum;
             }
-            Foco::Vizinho(seguinte) => {
-                let direcao = if seguinte {
-                    egui::FocusDirection::Next
-                } else {
-                    egui::FocusDirection::Previous
-                };
-                ctx.memory_mut(|memoria| memoria.move_focus(direcao));
-                self.foco_pedido = Foco::Nenhum;
-            }
             Foco::Primeiro | Foco::Nenhum => {}
         }
     }
@@ -766,9 +836,13 @@ impl Aplicativo {
         egui::Sides::new().shrink_left().show(
             ui,
             |ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                ui.label(RichText::new("DS").size(24.0).strong().color(p.destaque));
-                ui.label(RichText::new("R").size(24.0).strong().color(p.texto));
+                // O título da tela, na mesma linha da situação do controle.
+                let titulo = desenho::titulo_da_tela(ui.ctx())
+                    .unwrap_or_else(|| self.pagina.nome().to_owned());
+                ui.add(
+                    egui::Label::new(RichText::new(titulo).size(28.0).strong().color(p.texto))
+                        .truncate(),
+                );
             },
             |ui| situacao(ui, estado, self.demonstracao),
         );
@@ -811,6 +885,99 @@ impl Aplicativo {
                 ui.label(RichText::new(texto).small().color(p.texto_fraco));
             },
         );
+    }
+}
+
+/// Um passo do foco: de onde saiu, com que seta e onde foi parar.
+#[derive(Debug, Clone, Copy)]
+struct Passo {
+    de: egui::Id,
+    seta: egui::Key,
+    para: egui::Id,
+}
+
+/// Quanto duas peças podem se sobrepor na direção da seta e ainda contar
+/// como uma depois da outra.
+const FOLGA_DO_PASSO: f32 = 4.0;
+/// Quanto pesa o desvio para o lado na escolha do vizinho, quando não há
+/// nenhum em linha reta.
+const PESO_DO_DESVIO: f32 = 2.0;
+
+/// De `de` para `para` com a `seta`: quanto se avança e quanto se desvia para
+/// o lado. `None` se `para` não fica para aquele lado.
+///
+/// O desvio é zero quando as duas peças se sobrepõem de verdade no outro
+/// eixo: lado a lado na mesma faixa, ou uma em cima da outra na mesma coluna.
+fn avanco_e_desvio(seta: egui::Key, de: egui::Rect, para: egui::Rect) -> Option<(f32, f32)> {
+    let (avanco, meu, dele) = match seta {
+        egui::Key::ArrowRight => (para.min.x - de.max.x, de.y_range(), para.y_range()),
+        egui::Key::ArrowLeft => (de.min.x - para.max.x, de.y_range(), para.y_range()),
+        egui::Key::ArrowDown => (para.min.y - de.max.y, de.x_range(), para.x_range()),
+        egui::Key::ArrowUp => (de.min.y - para.max.y, de.x_range(), para.x_range()),
+        _ => return None,
+    };
+    if avanco < -FOLGA_DO_PASSO {
+        return None;
+    }
+    let em_comum = meu.intersection(dele).span();
+    let desvio = if em_comum >= 0.2 * meu.span().min(dele.span()) {
+        0.0
+    } else {
+        ((meu.center() - dele.center()).abs() - (meu.span() + dele.span()) / 2.0).max(1.0)
+    };
+    Some((avanco.max(0.0), desvio))
+}
+
+/// A nota de um candidato a vizinho: menor é melhor. Devolve também se ele
+/// fica em linha reta, o que ganha de qualquer desvio. Entre os de linha
+/// reta vale o mais perto, e no empate o mais alinhado pelo centro.
+fn nota_do_vizinho(seta: egui::Key, de: egui::Rect, para: egui::Rect) -> Option<(bool, f32)> {
+    let (avanco, desvio) = avanco_e_desvio(seta, de, para)?;
+    let centros = if matches!(seta, egui::Key::ArrowLeft | egui::Key::ArrowRight) {
+        (de.center().y - para.center().y).abs()
+    } else {
+        (de.center().x - para.center().x).abs()
+    };
+    let reto = desvio <= 0.0;
+    let nota = if reto {
+        centros.mul_add(0.001, avanco)
+    } else {
+        desvio.mul_add(PESO_DO_DESVIO, avanco)
+    };
+    Some((reto, nota))
+}
+
+/// A peça que recebe o foco quando se aperta `seta` em `atual`, e se o passo
+/// é em linha reta. Olha as peças do último quadro que aceitam foco, na
+/// mesma camada. `None` na borda: não há nada para aquele lado.
+fn vizinho(ctx: &egui::Context, atual: egui::Id, seta: egui::Key) -> Option<(egui::Id, bool)> {
+    ctx.viewport(|janela| {
+        let pecas = &janela.prev_pass.widgets;
+        let eu = pecas.get(atual)?;
+        pecas
+            .get_layer(eu.layer_id)
+            .filter(|peca| peca.id != atual && peca.enabled && peca.sense.is_focusable())
+            .filter_map(|peca| {
+                let (reto, nota) = nota_do_vizinho(seta, eu.rect, peca.rect)?;
+                Some((peca.id, reto, nota))
+            })
+            // Em linha reta primeiro; depois a menor nota.
+            .min_by(|a, b| b.1.cmp(&a.1).then(a.2.total_cmp(&b.2)))
+            .map(|(id, reto, _)| (id, reto))
+    })
+}
+
+/// Quantos passos do foco ficam anotados para voltar.
+const MAIOR_CAMINHO: usize = 64;
+
+/// A seta que desfaz `seta`. `None` para o que não é seta.
+const fn seta_contraria(seta: egui::Key) -> Option<egui::Key> {
+    match seta {
+        egui::Key::ArrowUp => Some(egui::Key::ArrowDown),
+        egui::Key::ArrowDown => Some(egui::Key::ArrowUp),
+        egui::Key::ArrowLeft => Some(egui::Key::ArrowRight),
+        egui::Key::ArrowRight => Some(egui::Key::ArrowLeft),
+        _ => None,
     }
 }
 
@@ -964,15 +1131,20 @@ impl eframe::App for Aplicativo {
         if em_foco && let Some(espera) = self.leitor.proxima_repeticao(agora) {
             ctx.request_repaint_after(Duration::from_secs_f64(espera));
         }
-        // Janela grande, tudo maior.
+        // Janela grande, tudo maior. Só com a ampliação assentada: ver o
+        // campo `quadros_da_ampliacao`.
         let atual = ctx.zoom_factor();
-        if let Some(rect) = ctx.input(|i| i.viewport().inner_rect) {
+        if self.quadros_da_ampliacao < QUADROS_PARA_A_AMPLIACAO_ASSENTAR {
+            self.quadros_da_ampliacao += 1;
+            ctx.request_repaint();
+        } else if let Some(rect) = ctx.input(|i| i.viewport().inner_rect) {
             let nova = ampliacao(rect.size() * atual, self.modo);
             if (nova - atual).abs() >= PASSO_DA_AMPLIACAO * 0.5 {
                 if let Some(foco) = ctx.memory(|memoria| memoria.focused()) {
                     self.foco_a_devolver = Some((foco, QUADROS_PARA_DEVOLVER_O_FOCO));
                 }
                 ctx.set_zoom_factor(nova);
+                self.quadros_da_ampliacao = 0;
             }
         }
         let estado = self.ligacao.estado();
@@ -1094,17 +1266,7 @@ impl eframe::App for Aplicativo {
     /// teclado, e o egui faz o resto: as setas andam pelo foco, ou mudam a
     /// barra em foco, e o Enter escolhe. Só com a janela em foco.
     fn raw_input_hook(&mut self, ctx: &egui::Context, entrada: &mut egui::RawInput) {
-        // O egui só anda em linha reta, dentro de um leque: de uma chave no
-        // canto direito ele não acha a barra que está embaixo, à esquerda. Se
-        // o passo do quadro anterior não tirou o foco do lugar, o foco segue
-        // pela ordem da página, e nenhum lugar fica sem caminho.
         let foco = ctx.memory(|memoria| memoria.focused());
-        if let Some((de, seguinte)) = self.passo_pedido.take()
-            && foco == Some(de)
-            && self.foco_pedido == Foco::Nenhum
-        {
-            self.foco_pedido = Foco::Vizinho(seguinte);
-        }
         let estado = self.ligacao.estado();
         let agora = entrada.time.unwrap_or_else(|| ctx.input(|i| i.time));
         // O controle de mentira da demonstração aperta as teclas sozinho: ele
@@ -1150,25 +1312,7 @@ impl eframe::App for Aplicativo {
                 });
             }
         }
-        // Vale para o controle e para o teclado.
-        let passo = entrada.events.iter().find_map(|evento| match evento {
-            egui::Event::Key {
-                key: egui::Key::ArrowDown,
-                pressed: true,
-                modifiers,
-                ..
-            } if !modifiers.any() => Some(true),
-            egui::Event::Key {
-                key: egui::Key::ArrowUp,
-                pressed: true,
-                modifiers,
-                ..
-            } if !modifiers.any() => Some(false),
-            _ => None,
-        });
-        if let (Some(de), Some(seguinte)) = (foco, passo) {
-            self.passo_pedido = Some((de, seguinte));
-        }
+        self.andar_com_o_foco(ctx, foco, entrada);
         // Tecla, comando do controle ou foco por assentar: a janela desenha
         // mais alguns quadros por conta própria.
         let tecla = entrada
@@ -1216,6 +1360,37 @@ mod testes {
         assert!((ampliacao(TAMANHO_DA_JANELA, Modo::Tv) - AMPLIACAO_DA_TV).abs() < 1e-6);
         assert!((ampliacao(tv_cheia, Modo::Tv) - 1.875).abs() < 1e-6);
         assert!(ampliacao(egui::vec2(8000.0, 4500.0), Modo::Tv) <= MAIOR_AMPLIACAO);
+    }
+
+    #[test]
+    fn o_vizinho_em_linha_reta_ganha_e_a_volta_da_no_mesmo_par() {
+        let peca = |x: f32, y: f32, largura: f32| {
+            egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(largura, 40.0))
+        };
+        // A fila de atalhos e, na mesma faixa, o botão da direita.
+        let atalho = peca(370.0, 458.0, 110.0);
+        let botao = peca(525.0, 440.0, 485.0);
+        let azulejo = peca(360.0, 545.0, 320.0);
+        let (reto, ida) =
+            nota_do_vizinho(egui::Key::ArrowLeft, botao, atalho).expect("fica à esquerda");
+        assert!(reto);
+        // O azulejo de baixo só fica à esquerda em parte: não é vizinho.
+        assert_eq!(nota_do_vizinho(egui::Key::ArrowLeft, botao, azulejo), None);
+        let (reto, volta) =
+            nota_do_vizinho(egui::Key::ArrowRight, atalho, botao).expect("fica à direita");
+        assert!(reto);
+        assert!((ida - volta).abs() < 1.0);
+        // Para trás não há vizinho.
+        assert_eq!(nota_do_vizinho(egui::Key::ArrowRight, botao, atalho), None);
+        // Na diagonal vale, mas não é linha reta.
+        let alto = peca(525.0, 150.0, 485.0);
+        let (reto, _) = nota_do_vizinho(egui::Key::ArrowLeft, alto, atalho).expect("à esquerda");
+        assert!(!reto);
+        assert_eq!(
+            seta_contraria(egui::Key::ArrowUp),
+            Some(egui::Key::ArrowDown)
+        );
+        assert_eq!(seta_contraria(egui::Key::Enter), None);
     }
 
     #[test]
