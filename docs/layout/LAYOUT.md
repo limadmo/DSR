@@ -2,6 +2,8 @@
 
 Proposta para [#56](https://github.com/limadmo/DSR/issues/56) baseada em c5f5cf8. Aguarda validação na TV. As imagens em ../imagens documentam a versão atual. As desta pasta representam o redesenho.
 
+Mudança de 21/12/2026, pedida pelo dono no teste com o controle: a faixa do alto não tem mais a marca DSR nem a linha "Central do controle". O título da tela fica na mesma linha da situação do controle (DualSense, Bluetooth e bateria). As capturas em imagens/ são de antes dessa mudança.
+
 ![Central do controle](imagens/inicio.png)
 
 ## Como testar
