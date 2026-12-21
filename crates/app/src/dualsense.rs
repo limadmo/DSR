@@ -613,12 +613,8 @@ fn gatilhos(k: &Pincel<'_>, cena: &Cena<'_>) {
         let caixa = Rect::from_min_max(k.m.p(pos2(x0, 8.0)), k.m.p(pos2(x0 + 120.0, 30.0)));
         let raio = CornerRadius::same(k.m.d(11.0).round().clamp(0.0, 255.0) as u8);
         k.pintor.rect_filled(caixa, raio, k.p.tecla);
-        k.pintor.rect_stroke(
-            caixa,
-            raio,
-            Stroke::new(1.0, k.p.borda),
-            StrokeKind::Inside,
-        );
+        k.pintor
+            .rect_stroke(caixa, raio, Stroke::new(1.0, k.p.borda), StrokeKind::Inside);
         if fracao > 0.01 {
             // A barra cheia, cortada na largura do curso: sólida do começo
             // ao fim. Um retângulo arredondado mais estreito que os cantos
