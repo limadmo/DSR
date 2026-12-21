@@ -26,6 +26,7 @@
 //! segue o controle ao vivo cai para 10 quadros por segundo
 //! ([`desenho::animar_ao_vivo`]).
 
+mod laboratorio;
 mod ligacao;
 mod navegacao;
 mod paginas;
@@ -46,6 +47,7 @@ use crate::gatilhos::EscolhaDeGatilho;
 use crate::guardados::{self, Guardados};
 use crate::icones::Icone;
 use crate::inicio;
+use crate::preferencias::{self, Modo};
 use crate::sensores;
 use crate::servico::{
     Audio, Conexao, Desejado, Estado, Mudanca, nome_do_transporte, teclas_mudaram,
@@ -67,6 +69,10 @@ const MAIOR_HISTORICO: usize = 32;
 /// Até quanto a janela amplia o que mostra, e de quanto em quanto.
 const MAIOR_AMPLIACAO: f32 = 2.0;
 const PASSO_DA_AMPLIACAO: f32 = 0.05;
+/// Quanto o modo TV amplia além do que a janela pediria.
+const AMPLIACAO_DA_TV: f32 = 1.25;
+/// Por quanto tempo um aviso fica no pé da janela, em segundos.
+const DURACAO_DO_AVISO: f64 = 4.0;
 /// Vão entre a barra fina de rolagem e a borda da janela.
 const FOLGA_DA_BARRA: i8 = 6;
 /// Por quanto tempo a barra de rolagem fica à vista depois de rolar, em
@@ -100,9 +106,18 @@ fn quadro_do_aviso(mudanca: Mudanca, a_vista: bool, em_foco: bool) -> Option<Dur
 /// sistema: 1 no tamanho de abrir ou menor, e mais conforme ela cresce, para
 /// a tela cheia na TV se ler do sofá (issue 56). Anda em passos, para não
 /// mudar a cada ponto do arrasto da borda.
-fn ampliacao(tamanho: egui::Vec2) -> f32 {
+///
+/// O `modo` é a escolha da pessoa em Aparência: na mesa nada amplia, e na TV
+/// tudo fica um quarto maior do que a janela pediria, em qualquer tamanho.
+fn ampliacao(tamanho: egui::Vec2, modo: Modo) -> f32 {
     let folga = (tamanho.x / TAMANHO_DA_JANELA.x).min(tamanho.y / TAMANHO_DA_JANELA.y);
-    ((folga / PASSO_DA_AMPLIACAO).floor() * PASSO_DA_AMPLIACAO).clamp(1.0, MAIOR_AMPLIACAO)
+    let pela_janela =
+        ((folga / PASSO_DA_AMPLIACAO).floor() * PASSO_DA_AMPLIACAO).clamp(1.0, MAIOR_AMPLIACAO);
+    match modo {
+        Modo::Automatico => pela_janela,
+        Modo::Tv => (pela_janela * AMPLIACAO_DA_TV).min(MAIOR_AMPLIACAO),
+        Modo::Mesa => 1.0,
+    }
 }
 
 /// Tamanho da janela ao abrir, em pontos.
@@ -129,6 +144,14 @@ enum Pagina {
     Ajustes,
     /// O menu rápido.
     Atalhos,
+    /// O que os jogos reconhecem.
+    Jogar,
+    /// Ideias em teste.
+    Laboratorio,
+    /// Teclado na tela.
+    Teclado,
+    /// Abrir uma conversa no WhatsApp.
+    Telefone,
     Controle,
     Luz,
     Gatilhos,
@@ -141,10 +164,14 @@ enum Pagina {
 }
 
 impl Pagina {
-    const TODAS: [Self; 12] = [
+    const TODAS: [Self; 16] = [
         Self::Inicio,
         Self::Ajustes,
         Self::Atalhos,
+        Self::Jogar,
+        Self::Laboratorio,
+        Self::Teclado,
+        Self::Telefone,
         Self::Controle,
         Self::Luz,
         Self::Gatilhos,
@@ -157,9 +184,10 @@ impl Pagina {
     ];
 
     /// As que aparecem em "Todos os ajustes", na ordem da tela.
-    const DOS_AJUSTES: [Self; 9] = [
+    const DOS_AJUSTES: [Self; 11] = [
         Self::Controle,
         Self::Touchpad,
+        Self::Jogar,
         Self::Luz,
         Self::Gatilhos,
         Self::Sensores,
@@ -167,16 +195,17 @@ impl Pagina {
         Self::Temas,
         Self::Configuracoes,
         Self::Sobre,
+        Self::Laboratorio,
     ];
 
     const fn icone(self) -> Icone {
         match self {
-            Self::Inicio | Self::Controle => Icone::Controle,
+            Self::Inicio | Self::Controle | Self::Jogar => Icone::Controle,
             Self::Luz => Icone::Luz,
             Self::Gatilhos => Icone::Gatilhos,
-            Self::Atalhos | Self::Touchpad => Icone::Touchpad,
-            Self::Sensores => Icone::Sensores,
-            Self::Audio => Icone::Audio,
+            Self::Atalhos | Self::Touchpad | Self::Teclado => Icone::Touchpad,
+            Self::Sensores | Self::Laboratorio => Icone::Sensores,
+            Self::Audio | Self::Telefone => Icone::Audio,
             Self::Temas => Icone::Temas,
             Self::Ajustes | Self::Configuracoes => Icone::Configuracoes,
             Self::Sobre => Icone::Sobre,
@@ -188,13 +217,17 @@ impl Pagina {
             Self::Inicio => "Início",
             Self::Ajustes => "Ajustes",
             Self::Atalhos => "Atalhos",
+            Self::Jogar => "Jogar",
+            Self::Laboratorio => "Laboratório",
+            Self::Teclado => "Teclado",
+            Self::Telefone => "Telefone",
             Self::Controle => "Controle",
             Self::Luz => "Luz",
             Self::Gatilhos => "Gatilhos",
             Self::Touchpad => "Touchpad",
             Self::Sensores => "Sensores",
             Self::Audio => "Áudio",
-            Self::Temas => "Temas",
+            Self::Temas => "Aparência",
             Self::Configuracoes => "Configurações",
             Self::Sobre => "Sobre",
         }
@@ -206,14 +239,18 @@ impl Pagina {
             Self::Inicio => "A central do controle",
             Self::Ajustes => "Luz, gatilhos, áudio e sistema",
             Self::Atalhos => "Atalhos sem sair do sofá",
+            Self::Jogar => "O que o jogo reconhece",
+            Self::Laboratorio => "Ideias em teste",
+            Self::Teclado => "Escrever sem teclado",
+            Self::Telefone => "Conversa no WhatsApp",
             Self::Controle => "Teclas, vibração e bateria",
             Self::Luz => "Barra de luz e LEDs",
             Self::Gatilhos => "Resistência de L2 e R2",
             Self::Touchpad => "Mouse e gestos",
             Self::Sensores => "Movimento e ajuste de zero",
             Self::Audio => "Som e microfone",
-            Self::Temas => "Cores do aplicativo",
-            Self::Configuracoes => "Começo com o sistema, bandeja e jogos",
+            Self::Temas => "TV ou mesa, e as cores",
+            Self::Configuracoes => "Começo com o sistema e bandeja",
             Self::Sobre => "Versão e o que vem por aí",
         }
     }
@@ -255,6 +292,18 @@ pub struct Aplicativo {
     /// onde o foco estava. Se o foco não sair do lugar, ele vai pela ordem
     /// da página ([`Foco::Vizinho`]).
     passo_pedido: Option<(egui::Id, bool)>,
+    /// De que distância a janela é usada: escolha da página Aparência.
+    modo: Modo,
+    /// Problema ao guardar o modo.
+    aviso_do_modo: Option<String>,
+    /// Um aviso curto no pé da janela, e até quando ele fica (relógio da
+    /// interface).
+    aviso: Option<(String, f64)>,
+    /// O que está escrito no teclado da tela, e se as letras saem maiúsculas.
+    texto: String,
+    maiusculas: bool,
+    /// O número do telefone, e se a pessoa já está na tela de conferir.
+    telefone: laboratorio::Telefone,
     /// As teclas do controle que navegam.
     leitor: navegacao::Leitor,
     /// O que o controle pediu e a janela ainda não atendeu.
@@ -371,6 +420,16 @@ impl Aplicativo {
             foco_pedido: Foco::Primeiro,
             foco_visto: None,
             passo_pedido: None,
+            modo: if demonstracao {
+                Modo::Automatico
+            } else {
+                preferencias::modo()
+            },
+            aviso_do_modo: None,
+            aviso: None,
+            texto: String::new(),
+            maiusculas: true,
+            telefone: laboratorio::Telefone::default(),
             leitor: navegacao::Leitor::default(),
             comandos: Vec::new(),
             tema,
@@ -393,7 +452,7 @@ impl Aplicativo {
             aviso_do_inicio,
             voltas: 0,
             fechando: false,
-            manter_na_bandeja: demonstracao || crate::preferencias::manter_na_bandeja(),
+            manter_na_bandeja: demonstracao || preferencias::manter_na_bandeja(),
             aviso_da_escolha_da_bandeja: None,
             ultima_rolagem: (0.0, f64::NEG_INFINITY),
             aviso_dos_ajustes: ola.aviso_dos_ajustes,
@@ -536,6 +595,12 @@ impl Aplicativo {
     /// Volta à tela anterior, com o foco onde estava. Sem tela anterior, vai
     /// ao início.
     fn voltar(&mut self, ctx: &egui::Context) {
+        // Na tela de conferir o número, voltar é cancelar: o número fica.
+        if self.pagina == Pagina::Telefone && self.telefone.conferindo {
+            self.telefone.conferindo = false;
+            self.trocar(ctx, Pagina::Telefone, Foco::Primeiro);
+            return;
+        }
         match self.historico.pop() {
             Some((pagina, foco)) => {
                 self.trocar(ctx, pagina, foco.map_or(Foco::Primeiro, Foco::Em));
@@ -568,6 +633,13 @@ impl Aplicativo {
         self.pagina = pagina;
         self.foco_pedido = foco;
         ctx.request_repaint();
+    }
+
+    /// Mostra um aviso curto no pé da janela.
+    fn avisar(&mut self, ctx: &egui::Context, texto: &str) {
+        let agora = ctx.input(|i| i.time);
+        self.aviso = Some((texto.to_owned(), agora + DURACAO_DO_AVISO));
+        ctx.request_repaint_after(Duration::from_secs_f64(DURACAO_DO_AVISO));
     }
 
     /// A primeira ação da página: recebe o foco quando a página abre.
@@ -700,6 +772,11 @@ impl Aplicativo {
                 }
             },
             |ui| {
+                let agora = ui.input(|i| i.time);
+                if let Some((aviso, _)) = self.aviso.as_ref().filter(|(_, ate)| agora < *ate) {
+                    ui.label(RichText::new(aviso).strong().color(p.destaque));
+                    return;
+                }
                 let imaginario = matches!(&estado.conexao, Conexao::Conectado(a) if a.imaginario);
                 let texto = if com_controle && !imaginario {
                     "Direcional anda pelo foco"
@@ -865,7 +942,7 @@ impl eframe::App for Aplicativo {
         // Janela grande, tudo maior.
         let atual = ctx.zoom_factor();
         if let Some(rect) = ctx.input(|i| i.viewport().inner_rect) {
-            let nova = ampliacao(rect.size() * atual);
+            let nova = ampliacao(rect.size() * atual, self.modo);
             if (nova - atual).abs() >= PASSO_DA_AMPLIACAO * 0.5 {
                 ctx.set_zoom_factor(nova);
             }
@@ -951,6 +1028,10 @@ impl eframe::App for Aplicativo {
                             Pagina::Inicio => self.pagina_inicio(ui, &estado),
                             Pagina::Ajustes => self.pagina_ajustes(ui),
                             Pagina::Atalhos => self.pagina_atalhos(ui, &estado),
+                            Pagina::Jogar => self.pagina_jogar(ui, &estado),
+                            Pagina::Laboratorio => self.pagina_laboratorio(ui),
+                            Pagina::Teclado => self.pagina_teclado(ui),
+                            Pagina::Telefone => self.pagina_telefone(ui),
                             Pagina::Controle => self.pagina_controle(ui, &estado),
                             Pagina::Luz => self.pagina_luz(ui, &estado),
                             Pagina::Gatilhos => self.pagina_gatilhos(ui, &estado),
@@ -958,7 +1039,7 @@ impl eframe::App for Aplicativo {
                             Pagina::Sensores => self.pagina_sensores(ui, &estado),
                             Pagina::Audio => self.pagina_audio(ui, &estado),
                             Pagina::Temas => self.pagina_temas(ui),
-                            Pagina::Configuracoes => self.pagina_configuracoes(ui, &estado),
+                            Pagina::Configuracoes => self.pagina_configuracoes(ui),
                             Pagina::Sobre => self.pagina_sobre(ui),
                         }
                         // O foco andou: a página rola até ele, com folga
@@ -1075,14 +1156,26 @@ mod testes {
 
     #[test]
     fn a_janela_amplia_conforme_cresce_e_nunca_encolhe() {
-        assert!((ampliacao(TAMANHO_DA_JANELA) - 1.0).abs() < 1e-6);
-        assert!((ampliacao(MENOR_JANELA) - 1.0).abs() < 1e-6);
+        assert!((ampliacao(TAMANHO_DA_JANELA, Modo::Automatico) - 1.0).abs() < 1e-6);
+        assert!((ampliacao(MENOR_JANELA, Modo::Automatico) - 1.0).abs() < 1e-6);
         // 720p e 1080p em tela cheia.
-        assert!((ampliacao(egui::vec2(1280.0, 720.0)) - 1.0).abs() < 1e-6);
-        assert!((ampliacao(egui::vec2(1920.0, 1080.0)) - 1.5).abs() < 1e-6);
+        assert!((ampliacao(egui::vec2(1280.0, 720.0), Modo::Automatico) - 1.0).abs() < 1e-6);
+        assert!((ampliacao(egui::vec2(1920.0, 1080.0), Modo::Automatico) - 1.5).abs() < 1e-6);
         // Uma janela larga e baixa segue a altura.
-        assert!((ampliacao(egui::vec2(3000.0, 720.0)) - 1.0).abs() < 1e-6);
-        assert!((ampliacao(egui::vec2(8000.0, 4500.0)) - MAIOR_AMPLIACAO).abs() < 1e-6);
+        assert!((ampliacao(egui::vec2(3000.0, 720.0), Modo::Automatico) - 1.0).abs() < 1e-6);
+        assert!(
+            (ampliacao(egui::vec2(8000.0, 4500.0), Modo::Automatico) - MAIOR_AMPLIACAO).abs()
+                < 1e-6
+        );
+    }
+
+    #[test]
+    fn o_modo_escolhido_manda_mais_que_a_janela() {
+        let tv_cheia = egui::vec2(1920.0, 1080.0);
+        assert!((ampliacao(tv_cheia, Modo::Mesa) - 1.0).abs() < 1e-6);
+        assert!((ampliacao(TAMANHO_DA_JANELA, Modo::Tv) - AMPLIACAO_DA_TV).abs() < 1e-6);
+        assert!((ampliacao(tv_cheia, Modo::Tv) - 1.875).abs() < 1e-6);
+        assert!(ampliacao(egui::vec2(8000.0, 4500.0), Modo::Tv) <= MAIOR_AMPLIACAO);
     }
 
     #[test]
