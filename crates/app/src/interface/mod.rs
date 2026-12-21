@@ -157,8 +157,6 @@ enum Pagina {
     Laboratorio,
     /// Teclado na tela.
     Teclado,
-    /// Abrir uma conversa no WhatsApp.
-    Telefone,
     Controle,
     Luz,
     Gatilhos,
@@ -171,14 +169,13 @@ enum Pagina {
 }
 
 impl Pagina {
-    const TODAS: [Self; 16] = [
+    const TODAS: [Self; 15] = [
         Self::Inicio,
         Self::Ajustes,
         Self::Atalhos,
         Self::Jogar,
         Self::Laboratorio,
         Self::Teclado,
-        Self::Telefone,
         Self::Controle,
         Self::Luz,
         Self::Gatilhos,
@@ -212,7 +209,7 @@ impl Pagina {
             Self::Gatilhos => Icone::Gatilhos,
             Self::Atalhos | Self::Touchpad | Self::Teclado => Icone::Touchpad,
             Self::Sensores | Self::Laboratorio => Icone::Sensores,
-            Self::Audio | Self::Telefone => Icone::Audio,
+            Self::Audio => Icone::Audio,
             Self::Temas => Icone::Temas,
             Self::Ajustes | Self::Configuracoes => Icone::Configuracoes,
             Self::Sobre => Icone::Sobre,
@@ -227,7 +224,6 @@ impl Pagina {
             Self::Jogar => "Jogar",
             Self::Laboratorio => "Laboratório",
             Self::Teclado => "Teclado",
-            Self::Telefone => "Telefone",
             Self::Controle => "Controle",
             Self::Luz => "Luz",
             Self::Gatilhos => "Gatilhos",
@@ -249,7 +245,6 @@ impl Pagina {
             Self::Jogar => "O que o jogo reconhece",
             Self::Laboratorio => "Ideias em teste",
             Self::Teclado => "Escrever sem teclado",
-            Self::Telefone => "Conversa no WhatsApp",
             Self::Controle => "Teclas, vibração e bateria",
             Self::Luz => "Barra de luz e LEDs",
             Self::Gatilhos => "Resistência de L2 e R2",
@@ -318,8 +313,6 @@ pub struct Aplicativo {
     /// O que está escrito no teclado da tela, e se as letras saem maiúsculas.
     texto: String,
     maiusculas: bool,
-    /// O número do telefone, e se a pessoa já está na tela de conferir.
-    telefone: laboratorio::Telefone,
     /// As teclas do controle que navegam.
     leitor: navegacao::Leitor,
     /// O que o controle pediu e a janela ainda não atendeu.
@@ -448,7 +441,6 @@ impl Aplicativo {
             aviso: None,
             texto: String::new(),
             maiusculas: true,
-            telefone: laboratorio::Telefone::default(),
             leitor: navegacao::Leitor::default(),
             comandos: Vec::new(),
             tema,
@@ -614,12 +606,6 @@ impl Aplicativo {
     /// Volta à tela anterior, com o foco onde estava. Sem tela anterior, vai
     /// ao início.
     fn voltar(&mut self, ctx: &egui::Context) {
-        // Na tela de conferir o número, voltar é cancelar: o número fica.
-        if self.pagina == Pagina::Telefone && self.telefone.conferindo {
-            self.telefone.conferindo = false;
-            self.trocar(ctx, Pagina::Telefone, Foco::Primeiro);
-            return;
-        }
         match self.historico.pop() {
             Some((pagina, foco)) => {
                 self.trocar(ctx, pagina, foco.map_or(Foco::Primeiro, Foco::Em));
@@ -1243,7 +1229,6 @@ impl eframe::App for Aplicativo {
                             Pagina::Jogar => self.pagina_jogar(ui, &estado),
                             Pagina::Laboratorio => self.pagina_laboratorio(ui),
                             Pagina::Teclado => self.pagina_teclado(ui),
-                            Pagina::Telefone => self.pagina_telefone(ui),
                             Pagina::Controle => self.pagina_controle(ui, &estado),
                             Pagina::Luz => self.pagina_luz(ui, &estado),
                             Pagina::Gatilhos => self.pagina_gatilhos(ui, &estado),

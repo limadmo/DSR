@@ -196,18 +196,6 @@ impl Aplicativo {
         if desenho::botao_grande(ui, None, "Jogar", &para_jogos, false, 84.0).clicked() {
             destino = Some(Pagina::Jogar);
         }
-        if desenho::botao_grande(
-            ui,
-            None,
-            "Abrir uma conversa",
-            "Em teste · WhatsApp pelo número",
-            false,
-            84.0,
-        )
-        .clicked()
-        {
-            destino = Some(Pagina::Telefone);
-        }
         let todos = desenho::botao_grande(
             ui,
             None,
@@ -1686,7 +1674,7 @@ impl Aplicativo {
                     "Controle virtual para os jogos (Xbox ou DualSense de cabo): só no \
                      Windows, só pelo Bluetooth, e precisa do usbip-win2 e do HidHide. Fica \
                      em Jogar.",
-                    "Teclado na TV e telefone, no Laboratório.",
+                    "Teclado na TV, no Laboratório.",
                 ],
             );
         });
