@@ -132,7 +132,11 @@ impl Vista {
         let cores = cores_das_pecas(&p);
         let instancias = pose::instancias(&modelo.encaixes, &estado, &cores);
 
-        let (mut vista_proj, olho) = self.camera.matriz(rect.aspect_ratio(), &modelo.casco);
+        let (mut vista_proj, olho) = self.camera.matriz(
+            rect.aspect_ratio(),
+            &modelo.casco,
+            (cena.inclinacao != [0.0; 2]).then(|| pose::giro_da_inclinacao(cena.inclinacao)),
+        );
         if cena.tremor > 0.0 {
             let t = agora as f32;
             let lado = cena.lado_do_tremor.clamp(-1.0, 1.0);
