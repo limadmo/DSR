@@ -11,8 +11,9 @@
 //!
 //! Até a issue 62 o arquivo era o `ajustes.txt`, sem seções e com as chaves
 //! em português. Quem tem um desses não perde nada: sem `config.ini`, o
-//! aplicativo lê o `ajustes.txt` e grava o `config.ini` com o que achou. O
-//! arquivo antigo fica onde está, sem uso. A leitura entende os dois
+//! aplicativo lê o `ajustes.txt` e grava o `config.ini` com o que achou.
+//! Depois de reler o `config.ini` e ver que ele guarda os mesmos ajustes, o
+//! arquivo antigo é apagado (dono, 21/12/2026). A leitura entende os dois
 //! formatos, chave a chave.
 //!
 //! Quem lê e grava o arquivo é o residente ([`crate::residente`]), e só ele.
@@ -400,12 +401,21 @@ fn ler_de(pasta: &Path) -> Result<Guardados, String> {
     }
     // Sem o `config.ini`: quem vem de uma versão anterior tem o
     // `ajustes.txt`, e o que está nele passa para o arquivo novo. O antigo
-    // não é apagado. Se a gravação falhar agora, os ajustes lidos valem do
-    // mesmo jeito, e a próxima gravação tenta de novo.
-    match ler_arquivo(&pasta.join(ARQUIVO_ANTIGO))? {
+    // só é apagado depois de o novo ter sido gravado e relido com os mesmos
+    // ajustes. Se algo falhar agora, o antigo fica, os ajustes lidos valem
+    // do mesmo jeito, e a próxima abertura tenta de novo.
+    let antigo = pasta.join(ARQUIVO_ANTIGO);
+    match ler_arquivo(&antigo)? {
         Some(texto) => {
             let guardados = Guardados::de_texto(&texto);
-            let _ = gravar_em(pasta, &guardados);
+            let passou = gravar_em(pasta, &guardados).is_ok()
+                && ler_arquivo(&pasta.join(ARQUIVO))
+                    .ok()
+                    .flatten()
+                    .is_some_and(|novo| Guardados::de_texto(&novo) == guardados);
+            if passou {
+                let _ = fs::remove_file(&antigo);
+            }
             Ok(guardados)
         }
         None => Ok(Guardados::default()),
@@ -647,16 +657,28 @@ mod testes {
         let lido = ler_de(&pasta.0).expect("leitura");
         assert_eq!(lido, Guardados::de_texto(AJUSTES_ANTIGOS));
         assert_eq!(lido.tema, Tema::Xbox);
-        // O arquivo novo nasceu com tudo, e o antigo segue como estava.
+        // O arquivo novo nasceu com tudo, e o antigo saiu.
         let novo = fs::read_to_string(pasta.0.join(ARQUIVO)).expect("config.ini");
         assert_eq!(Guardados::de_texto(&novo), lido);
+        assert!(!antigo.exists());
+        assert_eq!(ler_de(&pasta.0), Ok(lido));
+    }
+
+    #[test]
+    fn sem_conseguir_gravar_o_config_ini_o_ajustes_txt_fica() {
+        let pasta = PastaDeTeste::nova("migracao-falha");
+        fs::create_dir_all(&pasta.0).expect("pasta");
+        let antigo = pasta.0.join(ARQUIVO_ANTIGO);
+        fs::write(&antigo, AJUSTES_ANTIGOS).expect("ajustes.txt");
+        // Uma pasta no lugar do arquivo provisório: a gravação falha.
+        fs::create_dir_all(pasta.0.join(format!("{ARQUIVO}.novo"))).expect("pasta no lugar");
+        let lido = ler_de(&pasta.0).expect("leitura");
+        assert_eq!(lido, Guardados::de_texto(AJUSTES_ANTIGOS));
+        assert!(!pasta.0.join(ARQUIVO).exists());
         assert_eq!(
             fs::read_to_string(&antigo).expect("ajustes.txt"),
             AJUSTES_ANTIGOS
         );
-        // Daí em diante vale o novo: mexer no antigo não muda nada.
-        fs::write(&antigo, "tema = claro\n").expect("ajustes.txt");
-        assert_eq!(ler_de(&pasta.0), Ok(lido));
     }
 
     #[test]
@@ -666,6 +688,8 @@ mod testes {
         fs::write(pasta.0.join(ARQUIVO_ANTIGO), "tema = claro\n").expect("ajustes.txt");
         fs::write(pasta.0.join(ARQUIVO), "[app]\ntheme = dark\n").expect("config.ini");
         assert_eq!(ler_de(&pasta.0).map(|g| g.tema), Ok(Tema::Escuro));
+        // Só a passagem para o arquivo novo apaga o antigo.
+        assert!(pasta.0.join(ARQUIVO_ANTIGO).exists());
     }
 
     #[test]
