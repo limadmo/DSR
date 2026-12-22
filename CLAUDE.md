@@ -55,6 +55,12 @@ A última linha prova que o núcleo compila sem biblioteca padrão.
 - Não troque a versão do LLVM: é a que o `windows-drivers-rs` manda usar.
 - A sonda compila o libopus (em C) junto: o `cmake` precisa estar no PATH. O do Visual Studio Build Tools serve e fica em `Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin` (#29).
 
+## Ambiente de build no macOS
+
+- Rust estável pelo `rustup` do Homebrew (`brew install rustup`), que não entra sozinho no PATH: use `export PATH=/opt/homebrew/opt/rustup/bin:$PATH`. O alvo `thumbv7em-none-eabihf` vem com `rustup target add`.
+- O `cmake` do Homebrew, pelo mesmo motivo do Windows: a sonda compila o libopus em C.
+- Para rodar o aplicativo em teste sem mexer no começo com o sistema de verdade, abra com `HOME` apontando para uma pasta temporária: o LaunchAgent e os ajustes vão para lá (#54).
+
 ## Onde o trabalho fica
 
 O projeto é conduzido pelo GitHub (decisão do dono, 08/12/2026):

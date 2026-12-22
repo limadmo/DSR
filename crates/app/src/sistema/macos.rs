@@ -4,6 +4,10 @@
 //! `Library`). O som do PC e o controle virtual vêm de
 //! [`super::linux_e_macos`], igual ao Linux.
 //!
+//! O aplicativo compila e roda neste sistema (issue 54). Nele o sistema já
+//! entrega o DualSense aos jogos por conta própria, e por isso o `ds-hid`
+//! abre o controle sem tomá-lo dos outros programas.
+//!
 //! # O que falta neste sistema
 //!
 //! Ainda são só substitutos, que dizem "só existe no Windows" (issue 8):
@@ -33,8 +37,10 @@ pub const TEM_MEDIDOR_DE_VOZ: bool = false;
 /// aplicativos. A janela, que é outro processo, aparece no Dock enquanto
 /// estiver aberta.
 ///
-/// Escrito a partir do código-fonte do winit 0.30.13 e nunca compilado: esta
-/// máquina não compila para o macOS (issue 8).
+/// Conferido num MacBook com Apple Silicon e macOS 26 (issue 54): o sistema
+/// registra o residente como aplicativo sem Dock, o ícone aparece na barra
+/// de menus e some ao sair, e a janela entra na frente como outro
+/// aplicativo.
 pub fn preparar_o_laco_do_residente<T: 'static>(laco: &mut winit::event_loop::EventLoopBuilder<T>) {
     use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
 
