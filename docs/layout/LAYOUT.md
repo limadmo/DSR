@@ -34,7 +34,7 @@ Abra inicio.html no navegador a partir da pasta local. Cada HTML abre diretament
 |---|---|---|---|
 | [inicio.html](inicio.html) | Central do controle | Usar o PC como primeira ação | [PNG](imagens/inicio.png) |
 | [mouse.html](mouse.html) | Touchpad | Testar ponteiro sem alterar o Windows | [PNG](imagens/mouse.png) |
-| [teclas.html](teclas.html) | Teclado na TV | Compor texto localmente | [PNG](imagens/teclas.png) |
+| [teclas.html](teclas.html) | Teclado na TV (fora do projeto desde 21/12/2026) | Compor texto localmente | [PNG](imagens/teclas.png) |
 | [atalhos.html](atalhos.html) | Menu rápido | Recuperar mouse e áudio durante um jogo | [PNG](imagens/atalhos.png) |
 | [jogos.html](jogos.html) | Jogos | Escolher o dispositivo exposto ao jogo | [PNG](imagens/jogos.png) |
 | [controle.html](controle.html) | Controle | Inspecionar entradas e testar vibração | [PNG](imagens/controle.png) |
