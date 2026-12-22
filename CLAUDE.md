@@ -24,7 +24,7 @@ Cada decisão está na issue indicada. Não mude nenhuma sem perguntar.
 - **Linux e macOS:** programa em modo usuário que fala HID com o controle, usando o mesmo núcleo (#5).
 - **Camadas do aplicativo (dono, 20/12/2026):** o código base é um só para Windows, Linux e macOS, e o que é de cada sistema fica na camada daquele sistema (`crates/app/src/sistema/`), não espalhado pelo código comum (#50). O serviço, sempre ligado, é separado da interface, que só existe com a janela aberta (#51): são dois processos do mesmo executável. O residente (`residente.rs`) cuida do controle, dos ajustes e da bandeja, e não carrega nada de vídeo. Ele abre a interface (`interface/`) quando pedem a janela, e os dois conversam pelo canal (`canal.rs`).
 - **Distribuição:** para outras pessoas. No Windows exige conta no programa de hardware da Microsoft e certificado EV (#3).
-- **Teste do driver:** sempre numa VM, nunca na máquina principal (#2, #4). Vale também para os drivers de terceiros (usbip-win2 e HidHide).
+- **Teste do driver:** driver nosso, sempre numa VM, nunca na máquina principal (#2, #4). Os drivers de terceiros (usbip-win2 e HidHide) seguiam a mesma regra até 12/12/2026, quando o dono decidiu instalá-los na máquina principal, pelo DSZ, para o experimento da #45. Vale só para o usbip-win2 0.9.8.1 (nunca a 0.9.7.8, que corrompe memória) e o HidHide 1.5.230, com ponto de restauração antes.
 
 ## Desenvolvimento e teste são locais (dono, 08/12/2026)
 
@@ -41,10 +41,10 @@ cargo build -p ds-nucleo --target thumbv7em-none-eabihf
 
 A última linha prova que o núcleo compila sem biblioteca padrão.
 
-## Subagentes (dono, 08/12/2026; última troca em 09/12/2026)
+## Subagentes (dono, 08/12/2026; última troca em 12/12/2026)
 
-- A sessão principal orquestra; o trabalho paralelo vai para subagentes em Opus 5.5, esforço médio. Histórico: Opus 5.5 extra-alto em 08/12/2026; Fable 5.2 extra-alto por algumas horas em 09/12/2026; vale a última.
-- Título de cada subagente: `(Opus 5.5) (Médio) - <tarefa>`.
+- A sessão principal orquestra; o trabalho paralelo vai para subagentes em Fable 5.2, esforço alto. Histórico: Opus 5.5 extra-alto em 08/12/2026; Fable 5.2 extra-alto por algumas horas em 09/12/2026; Opus 5.5 médio de 09/12/2026 a 12/12/2026; vale a última.
+- Título de cada subagente: `(Fable 5.2) (Alto) - <tarefa>`.
 - Cada subagente escreve só nos arquivos da sua tarefa. Arquivos compartilhados (`Cargo.toml`, `lib.rs`, `CLAUDE.md`) ficam com a sessão principal.
 - Subagente não commita, não abre issue e não instala nada.
 
