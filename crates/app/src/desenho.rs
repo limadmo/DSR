@@ -925,7 +925,7 @@ pub struct Cena<'a> {
     /// como botão Xbox" ligada).
     pub botao_xbox: bool,
     /// Frente e lados do controle real, em radianos: no 3D, o controle
-    /// inclina junto. Zero fora da aba Sensores.
+    /// inclina junto. Zero fora da tela Testar.
     pub inclinacao: [f32; 2],
     /// Tremor do desenho, de 0 a 1, durante o teste de vibração.
     pub tremor: f32,

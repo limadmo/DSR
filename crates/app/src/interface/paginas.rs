@@ -304,7 +304,8 @@ impl Aplicativo {
         desenho::cabecalho_com_lado(
             ui,
             "Testar",
-            "Aperte as teclas: o controle gira até elas. Aqui ○, △ e □ também navegam.",
+            "Aperte as teclas e incline o controle: o desenho acompanha. Aqui ○, △ e □ \
+             também navegam.",
             |ui| {
                 let Some(aparelho) = aparelho else {
                     return;
@@ -336,7 +337,25 @@ impl Aplicativo {
             );
         }
 
-        // O controle em 3D, solto no fundo.
+        // O movimento, ao vivo: o gráfico e a inclinação andam sozinhos, porque
+        // o serviço não avisa a cada leitura dos sensores. Com o controle
+        // sendo mexido, cada quadro conta.
+        let movimento = estado.movimento.filter(|_| estado.entrada.is_some());
+        let zerando = movimento.is_some_and(|m| m.zerando);
+        if let Some(movimento) = movimento {
+            self.historico_dos_sensores
+                .guardar(agora, movimento.leitura, JANELA_DO_GRAFICO);
+            if movimento.leitura.em_movimento() {
+                desenho::animar_ao_vivo(ui.ctx());
+            } else {
+                desenho::animar_medidor(ui.ctx());
+            }
+        } else {
+            self.historico_dos_sensores.limpar();
+        }
+
+        // O controle em 3D, solto no fundo: gira até a tecla apertada e
+        // inclina junto com o de verdade.
         let tremor = if agora < self.vibrando_ate {
             ui.ctx().request_repaint_after(QUADRO_DA_ANIMACAO);
             1.0
@@ -353,7 +372,7 @@ impl Aplicativo {
                 leds_de_jogador: self.desejado.leds_de_jogador,
                 led_do_mudo: self.desejado.microfone_no_mudo,
                 botao_xbox: false,
-                inclinacao: [0.0; 2],
+                inclinacao: movimento.map_or([0.0; 2], |m| m.inclinacao),
                 tremor,
                 lado_do_tremor: self.lado_da_vibracao,
                 largura_maxima: 640.0,
@@ -361,10 +380,37 @@ impl Aplicativo {
             },
         );
 
-        // Vibração de teste, à direita. A tecla apertada aparece no próprio 3D.
-        // A linha de fora limita a altura; sem ela, a de dentro ocuparia o
+        // Embaixo do desenho, numa linha só: a inclinação e o Zerar à esquerda,
+        // a vibração de teste à direita. A tecla apertada aparece no próprio
+        // 3D. A linha de fora limita a altura; sem ela, a de dentro ocuparia o
         // resto da página.
         ui.horizontal(|ui| {
+            if let Some(movimento) = movimento {
+                let [frente, lados] = movimento.inclinacao.map(f32::to_degrees);
+                for (nome, angulo) in [("Frente", frente), ("Lados", lados)] {
+                    // Sem "-0°": perto de zero, é zero.
+                    let angulo = if angulo.abs() < 0.5 { 0.0 } else { angulo };
+                    ui.label(RichText::new(nome).color(p.texto_fraco));
+                    ui.label(
+                        RichText::new(format!("{angulo:>+4.0}°"))
+                            .monospace()
+                            .size(18.0)
+                            .color(p.texto),
+                    );
+                    ui.add_space(10.0);
+                }
+            }
+            let rotulo = if zerando { "Zerando…" } else { "Zerar" };
+            if ui
+                .add_enabled(movimento.is_some() && !zerando, egui::Button::new(rotulo))
+                .on_hover_text(
+                    "Com o controle parado na mesa: tira o desvio do giroscópio e marca a \
+                     posição de repouso do 3D.",
+                )
+                .clicked()
+            {
+                self.ligacao.enviar(ParaOResidente::ZerarSensores);
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 for (rotulo, esquerdo, direito, lado) in [
                     ("Os dois", ESQUERDO_NO_TESTE, DIREITO_NO_TESTE, 0.0),
@@ -393,8 +439,63 @@ impl Aplicativo {
             });
         });
 
+        if zerando {
+            nota(ui, "Deixe o controle parado por um segundo…");
+        }
+        if let Some(movimento) = movimento {
+            let calibrado =
+                matches!(&estado.conexao, Conexao::Conectado(a) if a.calibrado || a.imaginario);
+            if !calibrado {
+                nota(
+                    ui,
+                    "O controle não mandou a calibração dos sensores: os números são aproximados.",
+                );
+            }
+            ui.add_space(12.0);
+            self.graficos_do_movimento(ui, movimento.leitura, agora);
+        }
+
         ui.add_space(16.0);
         self.resumo(ui, estado, cor_da_luz);
+    }
+
+    /// Giroscópio e acelerômetro ao vivo, lado a lado quando a janela dá.
+    fn graficos_do_movimento(&self, ui: &mut Ui, leitura: Leitura, agora: f64) {
+        let pontos = |eixos: fn(&Leitura) -> [f32; 3]| -> Vec<(f64, [f32; 3])> {
+            self.historico_dos_sensores
+                .amostras()
+                .map(|(quando, l)| (*quando, eixos(l)))
+                .collect()
+        };
+        let giros = pontos(|l| l.giro);
+        let aceleracoes = pontos(|l| l.aceleracao);
+        desenho::colunas_ou_empilhadas(ui, 2, MENOR_COLUNA, |coluna, indice| {
+            if indice == 0 {
+                cartao(coluna, "Giroscópio", |ui| {
+                    nota(
+                        ui,
+                        "Velocidade de giro, em graus por segundo: X levanta a frente \
+                         (arfagem), Y vira para os lados (guinada) e Z inclina para os lados \
+                         (rolagem). Parado, fica perto de zero.",
+                    );
+                    desenho::valores_dos_eixos(ui, ["X", "Y", "Z"], leitura.giro, 4, 1, "°/s");
+                    desenho::grafico(ui, &giros, agora, JANELA_DO_GRAFICO, 45.0, "°/s");
+                });
+            } else {
+                cartao(coluna, "Acelerômetro", |ui| {
+                    nota(
+                        ui,
+                        &format!(
+                            "Aceleração, em g. Parado, mede só a gravidade: 1 g para cima. \
+                             Agora: {:.2} g no total.",
+                            leitura.forca()
+                        ),
+                    );
+                    desenho::valores_dos_eixos(ui, ["X", "Y", "Z"], leitura.aceleracao, 1, 2, "g");
+                    desenho::grafico(ui, &aceleracoes, agora, JANELA_DO_GRAFICO, 1.0, "g");
+                });
+            }
+        });
     }
 
     /// Faixa de cartões com o que está valendo agora. Só mostra: cada ajuste
@@ -816,127 +917,6 @@ impl Aplicativo {
         if mudou {
             self.aplicar_mouse();
         }
-    }
-
-    pub(super) fn pagina_sensores(&mut self, ui: &mut Ui, estado: &Estado) {
-        let movimento = estado.movimento.filter(|_| estado.entrada.is_some());
-        let zerando = movimento.is_some_and(|m| m.zerando);
-        desenho::cabecalho_com_lado(
-            ui,
-            "Movimento",
-            "Giroscópio e acelerômetro ao vivo. Gire e incline o controle.",
-            |ui| {
-                let rotulo = if zerando { "Zerando…" } else { "Zerar" };
-                if ui
-                    .add_enabled(movimento.is_some() && !zerando, egui::Button::new(rotulo))
-                    .on_hover_text(
-                        "Com o controle parado na mesa: tira o desvio do giroscópio e marca a \
-                         posição de repouso do 3D.",
-                    )
-                    .clicked()
-                {
-                    self.ligacao.enviar(ParaOResidente::ZerarSensores);
-                }
-            },
-        );
-        if !conectado(ui, estado) {
-            self.historico_dos_sensores.limpar();
-            return;
-        }
-        let Some(movimento) = movimento else {
-            self.historico_dos_sensores.limpar();
-            return;
-        };
-        let agora = ui.input(|i| i.time);
-        self.historico_dos_sensores
-            .guardar(agora, movimento.leitura, JANELA_DO_GRAFICO);
-        // O gráfico e a inclinação andam sozinhos: o serviço não avisa a cada
-        // leitura dos sensores. Com o controle sendo mexido, cada quadro conta.
-        if movimento.leitura.em_movimento() {
-            desenho::animar_ao_vivo(ui.ctx());
-        } else {
-            desenho::animar_medidor(ui.ctx());
-        }
-        let p = tema::paleta(ui);
-
-        // O controle em 3D inclina junto com o de verdade.
-        let cor_da_luz = self.cor_da_luz(ui, estado);
-        self.vista3d.mostrar(
-            ui,
-            &Cena {
-                entrada: estado.entrada.as_ref(),
-                rastros: &self.rastros,
-                cor_da_luz,
-                leds_de_jogador: self.desejado.leds_de_jogador,
-                led_do_mudo: self.desejado.microfone_no_mudo,
-                botao_xbox: false,
-                inclinacao: movimento.inclinacao,
-                tremor: 0.0,
-                lado_do_tremor: 0.0,
-                largura_maxima: 440.0,
-                seguir_teclas: false,
-            },
-        );
-        let [frente, lados] = movimento.inclinacao.map(f32::to_degrees);
-        ui.horizontal_wrapped(|ui| {
-            for (nome, angulo) in [("Frente", frente), ("Lados", lados)] {
-                // Sem "-0°": perto de zero, é zero.
-                let angulo = if angulo.abs() < 0.5 { 0.0 } else { angulo };
-                ui.label(RichText::new(nome).color(p.texto_fraco));
-                ui.label(
-                    RichText::new(format!("{angulo:>+4.0}°"))
-                        .monospace()
-                        .size(18.0)
-                        .color(p.texto),
-                );
-                ui.add_space(18.0);
-            }
-        });
-        if zerando {
-            nota(ui, "Deixe o controle parado por um segundo…");
-        }
-        let calibrado =
-            matches!(&estado.conexao, Conexao::Conectado(a) if a.calibrado || a.imaginario);
-        if !calibrado {
-            nota(
-                ui,
-                "O controle não mandou a calibração dos sensores: os números são aproximados.",
-            );
-        }
-        ui.add_space(12.0);
-
-        let leitura = movimento.leitura;
-        let pontos = |eixos: fn(&Leitura) -> [f32; 3]| -> Vec<(f64, [f32; 3])> {
-            self.historico_dos_sensores
-                .amostras()
-                .map(|(quando, l)| (*quando, eixos(l)))
-                .collect()
-        };
-        let giros = pontos(|l| l.giro);
-        let aceleracoes = pontos(|l| l.aceleracao);
-        cartao(ui, "Giroscópio", |ui| {
-            nota(
-                ui,
-                "Velocidade de giro, em graus por segundo: X levanta a frente (arfagem), Y \
-                 vira para os lados (guinada) e Z inclina para os lados (rolagem). Parado, \
-                 fica perto de zero.",
-            );
-            desenho::valores_dos_eixos(ui, ["X", "Y", "Z"], leitura.giro, 4, 1, "°/s");
-            desenho::grafico(ui, &giros, agora, JANELA_DO_GRAFICO, 45.0, "°/s");
-        });
-        ui.add_space(12.0);
-        cartao(ui, "Acelerômetro", |ui| {
-            nota(
-                ui,
-                &format!(
-                    "Aceleração, em g. Parado, mede só a gravidade: 1 g para cima. Agora: {:.2} g \
-                     no total.",
-                    leitura.forca()
-                ),
-            );
-            desenho::valores_dos_eixos(ui, ["X", "Y", "Z"], leitura.aceleracao, 1, 2, "g");
-            desenho::grafico(ui, &aceleracoes, agora, JANELA_DO_GRAFICO, 1.0, "g");
-        });
     }
 
     pub(super) fn pagina_audio(&mut self, ui: &mut Ui, estado: &Estado) {

@@ -163,12 +163,12 @@ enum Pagina {
     Jogar,
     /// Teclado na tela.
     Teclado,
-    /// Testar teclas e vibração.
+    /// Testar teclas, vibração e movimento, com um controle só na tela
+    /// (dono, 21/12/2026, issue 56: antes o movimento tinha tela própria).
     Controle,
     Luz,
     Gatilhos,
     Touchpad,
-    Sensores,
     Audio,
     Temas,
     Configuracoes,
@@ -176,7 +176,7 @@ enum Pagina {
 }
 
 impl Pagina {
-    const TODAS: [Self; 13] = [
+    const TODAS: [Self; 12] = [
         Self::Inicio,
         Self::Atalhos,
         Self::Jogar,
@@ -185,7 +185,6 @@ impl Pagina {
         Self::Luz,
         Self::Gatilhos,
         Self::Touchpad,
-        Self::Sensores,
         Self::Audio,
         Self::Temas,
         Self::Configuracoes,
@@ -198,15 +197,10 @@ impl Pagina {
         ("", &[Self::Inicio]),
         (
             "Controle",
-            &[
-                Self::Luz,
-                Self::Gatilhos,
-                Self::Audio,
-                Self::Sensores,
-                Self::Controle,
-            ],
+            &[Self::Luz, Self::Gatilhos, Self::Audio, Self::Controle],
         ),
-        ("Mouse e teclado", &[Self::Touchpad, Self::Teclado]),
+        // O grupo diz para que servem as duas telas, sem repetir o nome delas.
+        ("Usar o PC", &[Self::Touchpad, Self::Teclado]),
         ("Jogos", &[Self::Jogar]),
         (
             "Aplicativo",
@@ -216,11 +210,11 @@ impl Pagina {
 
     const fn icone(self) -> Icone {
         match self {
-            Self::Inicio | Self::Controle | Self::Jogar => Icone::Controle,
+            Self::Inicio | Self::Jogar => Icone::Controle,
+            Self::Controle => Icone::Sensores,
             Self::Luz => Icone::Luz,
             Self::Gatilhos => Icone::Gatilhos,
             Self::Atalhos | Self::Touchpad | Self::Teclado => Icone::Touchpad,
-            Self::Sensores => Icone::Sensores,
             Self::Audio => Icone::Audio,
             Self::Temas => Icone::Temas,
             Self::Configuracoes => Icone::Configuracoes,
@@ -239,7 +233,6 @@ impl Pagina {
             Self::Luz => "Luz",
             Self::Gatilhos => "Gatilhos",
             Self::Touchpad => "Mouse",
-            Self::Sensores => "Movimento",
             Self::Audio => "Som",
             Self::Temas => "Aparência",
             Self::Configuracoes => "Sistema",
@@ -1444,7 +1437,6 @@ impl eframe::App for Aplicativo {
                             Pagina::Luz => self.pagina_luz(ui, &estado),
                             Pagina::Gatilhos => self.pagina_gatilhos(ui, &estado),
                             Pagina::Touchpad => self.pagina_touchpad(ui, &estado),
-                            Pagina::Sensores => self.pagina_sensores(ui, &estado),
                             Pagina::Audio => self.pagina_audio(ui, &estado),
                             Pagina::Temas => self.pagina_temas(ui),
                             Pagina::Configuracoes => self.pagina_configuracoes(ui),
