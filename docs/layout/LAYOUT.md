@@ -6,7 +6,7 @@ Mudança de 21/12/2026, pedida pelo dono no teste com o controle: a faixa do alt
 
 Organização final de 21/12/2026, pedida pelo dono depois de testar duas outras no mesmo dia (uma lista única com tudo, e quatro menus no Início, que ele achou vazia): uma barra na esquerda com todas as telas, simples, no espírito do modo de tela grande das lojas de jogos.
 
-- A barra tem Início; Controle (Luz, Gatilhos, Som, Testar, que junta as teclas, a vibração e o movimento); Touchpad (Mouse, Teclado); Jogos; Aplicativo (Aparência, Sistema, Sobre).
+- A barra tem Início; Controle (Luz, Gatilhos, Som, Touchpad, Testar, que junta as teclas, a vibração e o movimento); Jogos; Aplicativo (Aparência, Sistema, Sobre).
 - A tela aparece à direita quando o foco pousa no item. ✕ ou a seta para a direita entram nela; ○ volta para a barra, e ○ na barra vai ao Início.
 - Nenhuma tela leva a outra. O Início mostra o controle parado, com L2 e R2 em barra, e um resumo do que está valendo.
 - O Menu rápido (□) fica com mouse, microfone e janela. Os botões da janela também ficam em Sistema.

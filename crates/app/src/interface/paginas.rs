@@ -544,7 +544,7 @@ impl Aplicativo {
                     ui.label(detalhe(if mouse {
                         "um dedo move o ponteiro"
                     } else {
-                        "ligue na tela Mouse"
+                        "ligue na tela Touchpad"
                     }));
                 });
             }
@@ -818,7 +818,7 @@ impl Aplicativo {
     pub(super) fn pagina_touchpad(&mut self, ui: &mut Ui, estado: &Estado) {
         desenho::cabecalho(
             ui,
-            "Mouse",
+            "Touchpad",
             "Use o touchpad do controle como mouse do computador.",
         );
         let mut mudou = false;
@@ -1485,7 +1485,6 @@ impl Aplicativo {
                     "Controle virtual para os jogos (Xbox ou DualSense de cabo): só no \
                      Windows, só pelo Bluetooth, e precisa do usbip-win2 e do HidHide. Fica \
                      em Jogos.",
-                    "Teclado na tela.",
                 ],
             );
         });

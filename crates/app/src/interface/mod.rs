@@ -26,7 +26,6 @@
 //! segue o controle ao vivo cai para 10 quadros por segundo
 //! ([`desenho::animar_ao_vivo`]).
 
-mod laboratorio;
 mod ligacao;
 mod navegacao;
 mod paginas;
@@ -161,8 +160,6 @@ enum Pagina {
     Atalhos,
     /// O que os jogos reconhecem.
     Jogar,
-    /// Teclado na tela.
-    Teclado,
     /// Testar teclas, vibração e movimento, com um controle só na tela
     /// (dono, 21/12/2026, issue 56: antes o movimento tinha tela própria).
     Controle,
@@ -176,11 +173,10 @@ enum Pagina {
 }
 
 impl Pagina {
-    const TODAS: [Self; 12] = [
+    const TODAS: [Self; 11] = [
         Self::Inicio,
         Self::Atalhos,
         Self::Jogar,
-        Self::Teclado,
         Self::Controle,
         Self::Luz,
         Self::Gatilhos,
@@ -193,15 +189,18 @@ impl Pagina {
 
     /// A barra da esquerda: os grupos, com o nome (vazio para tela solta) e
     /// as telas, na ordem em que aparecem.
-    const GRUPOS: [(&'static str, &'static [Self]); 5] = [
+    const GRUPOS: [(&'static str, &'static [Self]); 4] = [
         ("", &[Self::Inicio]),
         (
             "Controle",
-            &[Self::Luz, Self::Gatilhos, Self::Audio, Self::Controle],
+            &[
+                Self::Luz,
+                Self::Gatilhos,
+                Self::Audio,
+                Self::Touchpad,
+                Self::Controle,
+            ],
         ),
-        // O grupo leva o nome da peça do controle que faz as duas coisas (dono,
-        // 21/12/2026).
-        ("Touchpad", &[Self::Touchpad, Self::Teclado]),
         ("Jogos", &[Self::Jogar]),
         (
             "Aplicativo",
@@ -215,7 +214,7 @@ impl Pagina {
             Self::Controle => Icone::Sensores,
             Self::Luz => Icone::Luz,
             Self::Gatilhos => Icone::Gatilhos,
-            Self::Atalhos | Self::Touchpad | Self::Teclado => Icone::Touchpad,
+            Self::Atalhos | Self::Touchpad => Icone::Touchpad,
             Self::Audio => Icone::Audio,
             Self::Temas => Icone::Temas,
             Self::Configuracoes => Icone::Configuracoes,
@@ -229,11 +228,10 @@ impl Pagina {
             Self::Inicio => "Início",
             Self::Atalhos => "Menu rápido",
             Self::Jogar => "Jogos",
-            Self::Teclado => "Teclado",
             Self::Controle => "Testar",
             Self::Luz => "Luz",
             Self::Gatilhos => "Gatilhos",
-            Self::Touchpad => "Mouse",
+            Self::Touchpad => "Touchpad",
             Self::Audio => "Som",
             Self::Temas => "Aparência",
             Self::Configuracoes => "Sistema",
@@ -297,9 +295,6 @@ pub struct Aplicativo {
     /// Um aviso curto no pé da janela, e até quando ele fica (relógio da
     /// interface).
     aviso: Option<(String, f64)>,
-    /// O que está escrito no teclado da tela, e se as letras saem maiúsculas.
-    texto: String,
-    maiusculas: bool,
     /// As teclas do controle que navegam.
     leitor: navegacao::Leitor,
     /// O que o controle pediu e a janela ainda não atendeu.
@@ -433,8 +428,6 @@ impl Aplicativo {
             },
             aviso_do_modo: None,
             aviso: None,
-            texto: String::new(),
-            maiusculas: true,
             leitor: navegacao::Leitor::default(),
             comandos: Vec::new(),
             tema,
@@ -1433,7 +1426,6 @@ impl eframe::App for Aplicativo {
                             Pagina::Inicio => self.pagina_inicio(ui, &estado),
                             Pagina::Atalhos => self.pagina_atalhos(ui, &estado),
                             Pagina::Jogar => self.pagina_jogar(ui, &estado),
-                            Pagina::Teclado => self.pagina_teclado(ui),
                             Pagina::Controle => self.pagina_controle(ui, &estado),
                             Pagina::Luz => self.pagina_luz(ui, &estado),
                             Pagina::Gatilhos => self.pagina_gatilhos(ui, &estado),
