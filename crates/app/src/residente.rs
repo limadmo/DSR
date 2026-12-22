@@ -49,6 +49,9 @@ pub const MODO_INTERFACE: &str = "--interface";
 const ESPERA_PARA_GRAVAR: Duration = Duration::from_millis(500);
 /// Ao encerrar, quanto esperar a janela fechar sozinha antes de derrubá-la.
 const ESPERA_PELA_JANELA: Duration = Duration::from_secs(3);
+/// Ao encerrar, o prazo para a janela e o serviço pararem. Passado ele, o
+/// processo sai de qualquer jeito (issue 61).
+const PRAZO_PARA_SAIR: Duration = Duration::from_secs(12);
 /// Mensagens que podem esperar na fila para a interface. Se ela parar de
 /// ler, as que passarem disso são descartadas, e o residente não trava.
 const FILA_PARA_A_INTERFACE: usize = 256;
@@ -585,14 +588,24 @@ impl Residente {
 
     /// Encerra de vez: grava o que falta, para o serviço e sai do laço.
     fn terminar(&mut self, laco: &ActiveEventLoop) {
+        // O ícone some primeiro: daqui em diante esta linha espera pela
+        // janela e pelo serviço, e um ícone que ficasse não atenderia clique
+        // nenhum (issues 60 e 61).
+        self.bandeja = None;
+        self.gravar(true);
+        // Se a espera abaixo não voltar, o processo sai assim mesmo. O que o
+        // controle virtual deixou escondido é desfeito na próxima abertura.
+        let _ = thread::Builder::new()
+            .name("dsr saida".to_owned())
+            .spawn(|| {
+                thread::sleep(PRAZO_PARA_SAIR);
+                std::process::exit(0);
+            });
         // A janela que ainda está aqui não fechou no prazo.
         if let Some(janela) = self.janela.take() {
             janela.derrubar();
         }
-        self.gravar(true);
         self.servico.encerrar();
-        // O ícone some já, e não só quando o processo acabar.
-        self.bandeja = None;
         laco.exit();
     }
 
