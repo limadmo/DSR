@@ -199,8 +199,9 @@ impl Pagina {
             "Controle",
             &[Self::Luz, Self::Gatilhos, Self::Audio, Self::Controle],
         ),
-        // O grupo diz para que servem as duas telas, sem repetir o nome delas.
-        ("Usar o PC", &[Self::Touchpad, Self::Teclado]),
+        // O grupo leva o nome da peça do controle que faz as duas coisas (dono,
+        // 21/12/2026).
+        ("Touchpad", &[Self::Touchpad, Self::Teclado]),
         ("Jogos", &[Self::Jogar]),
         (
             "Aplicativo",
