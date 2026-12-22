@@ -32,7 +32,7 @@ use ds_nucleo::toque::{Ajustes, SENSIBILIDADE_MAXIMA, SENSIBILIDADE_MINIMA};
 
 use crate::controle_virtual::ParaJogos;
 use crate::gatilhos::{EscolhaDeGatilho, TipoDeEfeito};
-use crate::idioma::{com, t};
+use crate::idioma::{Idioma, com, t};
 use crate::luz::{EfeitoDeLuz, Luz};
 use crate::servico::{Audio, Desejado, SomDoPc};
 use crate::som_do_pc::VOLUME_MAXIMO;
@@ -53,6 +53,10 @@ pub const AUDIO_PADRAO: Audio = Audio {
 /// Os nomes de um valor no arquivo: o de agora, que é o que se grava, e o do
 /// `ajustes.txt`, que só se lê.
 type Nomes<T> = (T, &'static str, &'static str);
+
+/// O idioma automático no arquivo: o aplicativo segue o do sistema. Os
+/// outros valores são os códigos de [`Idioma::codigo`].
+const IDIOMA_AUTOMATICO: &str = "auto";
 
 /// Nome de cada tema no arquivo. Não muda com o nome da tela.
 const TEMAS: [Nomes<Tema>; 5] = [
@@ -91,6 +95,8 @@ const GATILHOS: [&str; 2] = ["l2", "r2"];
 /// Tudo o que fica guardado.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Guardados {
+    /// Idioma escolhido. `None`: automático, o do sistema.
+    pub idioma: Option<Idioma>,
     /// Tema da interface.
     pub tema: Tema,
     /// Barra de luz.
@@ -117,6 +123,7 @@ impl Default for Guardados {
     fn default() -> Self {
         let padrao = Desejado::PADRAO;
         Self {
+            idioma: None,
             tema: Tema::Sistema,
             luz: padrao.luz,
             leds_de_jogador: padrao.leds_de_jogador,
@@ -178,6 +185,10 @@ impl Guardados {
             format!("; {}", t.arquivo_comentario_2),
             String::new(),
             "[app]".to_owned(),
+            format!(
+                "language = {}",
+                self.idioma.map_or(IDIOMA_AUTOMATICO, Idioma::codigo)
+            ),
             format!("theme = {}", nome(&TEMAS, self.tema)),
             String::new(),
             "[light]".to_owned(),
@@ -292,6 +303,13 @@ impl Guardados {
         }
         let mouse = &mut self.ajustes_do_mouse;
         match chave {
+            "app.language" => {
+                if valor.eq_ignore_ascii_case(IDIOMA_AUTOMATICO) {
+                    self.idioma = None;
+                } else {
+                    trocar(&mut self.idioma, Idioma::do_codigo(valor).map(Some));
+                }
+            }
             "app.theme" | "tema" => trocar(&mut self.tema, valor_de(&TEMAS, valor)),
             "light.color" | "luz.cor" => trocar(&mut self.luz.cor, cor(valor)),
             "light.effect" | "luz.efeito" => {
@@ -477,6 +495,7 @@ mod testes {
     /// Ajustes diferentes do padrão em tudo.
     fn mexidos() -> Guardados {
         let mut g = Guardados {
+            idioma: Some(Idioma::Portugues),
             tema: Tema::Xbox,
             luz: Luz {
                 cor: Cor {
@@ -539,7 +558,7 @@ mod testes {
     fn o_arquivo_e_um_ini_com_secoes_e_chaves_em_ingles() {
         let texto = mexidos().para_texto();
         for trecho in [
-            "[app]\ntheme = xbox\n",
+            "[app]\nlanguage = pt\ntheme = xbox\n",
             "[light]\ncolor = E60012\neffect = breathe\nspeed = 8\nbrightness = 40\n",
             "player_leds = 17\n",
             "[microphone]\nmuted = true\n",
@@ -610,6 +629,8 @@ mod testes {
         // O que o texto acima diz dos gatilhos além do que `mexidos` muda.
         let lido = Guardados::de_texto(AJUSTES_ANTIGOS);
         esperado.gatilhos = lido.gatilhos;
+        // O arquivo antigo não tinha idioma: fica o automático.
+        esperado.idioma = None;
         assert_eq!(lido, esperado);
         assert_eq!(lido.gatilhos[0].tipo, TipoDeEfeito::Arma);
         assert_eq!((lido.gatilhos[0].inicio, lido.gatilhos[0].fim), (4, 7));
@@ -666,6 +687,31 @@ mod testes {
         assert!(g.mouse_ligado);
         assert!(!g.ajustes_do_mouse.toque_para_clicar);
         assert!(!g.som_do_pc.ligado);
+    }
+
+    #[test]
+    fn o_idioma_fica_guardado_e_sem_escolha_e_automatico() {
+        assert_eq!(Guardados::default().idioma, None);
+        assert!(
+            Guardados::default()
+                .para_texto()
+                .contains("language = auto\n")
+        );
+        for idioma in Idioma::TODOS {
+            let guardado = Guardados {
+                idioma: Some(idioma),
+                ..Guardados::default()
+            };
+            let lido = Guardados::de_texto(&guardado.para_texto());
+            assert_eq!(lido.idioma, Some(idioma));
+        }
+        // Arquivo antigo, sem a chave: automático.
+        assert_eq!(Guardados::de_texto("tema = claro\n").idioma, None);
+        // "auto" desfaz uma escolha, e código desconhecido não muda nada.
+        let lido = Guardados::de_texto("[app]\nlanguage = pt\nlanguage = xx\n");
+        assert_eq!(lido.idioma, Some(Idioma::Portugues));
+        let lido = Guardados::de_texto("[app]\nlanguage = pt\nlanguage = Auto\n");
+        assert_eq!(lido.idioma, None);
     }
 
     /// Pasta temporária só de um teste, apagada no fim.

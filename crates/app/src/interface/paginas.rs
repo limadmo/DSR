@@ -15,7 +15,7 @@ use crate::desenho::{self, Cena, cartao, etiqueta, nota};
 use crate::dualsense::COR_DO_MUDO;
 use crate::gatilhos::TipoDeEfeito;
 use crate::icones::Icone;
-use crate::idioma::{com, t};
+use crate::idioma::{self, Idioma, com, t};
 use crate::inicio;
 use crate::luz::EfeitoDeLuz;
 use crate::preferencias::{self, Modo};
@@ -1206,6 +1206,24 @@ impl Aplicativo {
     pub(super) fn pagina_configuracoes(&mut self, ui: &mut Ui) {
         let t = t();
         desenho::cabecalho(ui, t.tela_configuracoes, t.sistema_ajuda);
+        cartao(ui, t.idioma, |ui| {
+            // A lista sai de `Idioma::TODOS`: idioma novo aparece sozinho.
+            let antes = self.idioma;
+            ui.horizontal_wrapped(|ui| {
+                ui.selectable_value(&mut self.idioma, None, t.idioma_automatico);
+                for idioma in Idioma::TODOS {
+                    ui.selectable_value(&mut self.idioma, Some(idioma), idioma.nome());
+                }
+            });
+            if self.idioma != antes {
+                // Vale a partir do próximo quadro; o residente recebe a
+                // escolha com os outros ajustes e a guarda.
+                idioma::usar(self.idioma);
+                ui.ctx().request_repaint();
+            }
+            nota(ui, t.idioma_nota);
+        });
+        ui.add_space(12.0);
         cartao(ui, "", |ui| {
             if desenho::linha_com_chave(
                 ui,

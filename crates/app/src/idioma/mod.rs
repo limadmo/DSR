@@ -1,10 +1,15 @@
 //! Os textos do aplicativo, em mais de um idioma (issue 62).
 //!
-//! Por enquanto são dois: inglês, que é o padrão, e português. O idioma vem
-//! do sistema: se o primeiro idioma da pessoa é português, em qualquer
-//! variante (`pt`, `pt-BR`, `pt-PT`), vale o português; senão, o inglês. O
-//! argumento `--idioma=en` ou `--idioma=pt` passa por cima do sistema, para
-//! testar.
+//! Por enquanto são dois: inglês, que é o padrão, e português. A pessoa
+//! escolhe o idioma na tela Sistema, e a escolha fica guardada no
+//! `config.ini`. Sem escolha, vale o automático: o idioma do sistema, se o
+//! aplicativo o tem, em qualquer variante (`pt`, `pt-BR`, `pt-PT`); senão, o
+//! inglês. O argumento `--idioma=en` ou `--idioma=pt` passa por cima de tudo
+//! nesta abertura, para testar.
+//!
+//! Para pôr um idioma novo: um valor em [`Idioma`] (com o código, o nome e
+//! os textos) e a entrada em [`Idioma::TODOS`]. A detecção pelo sistema, o
+//! `config.ini` e a lista da tela saem dessa lista sozinhos.
 //!
 //! Todo texto que a pessoa lê fica em [`Textos`], com um valor por idioma
 //! ([`en`] e [`pt`]). Faltar um texto num idioma não compila. O código pede o
@@ -12,8 +17,8 @@
 //! lugar, e [`com`] os preenche na ordem.
 //!
 //! O residente e a interface são processos do mesmo programa e descobrem o
-//! idioma do mesmo jeito: os textos que um manda ao outro já vão no idioma
-//! certo.
+//! idioma do mesmo jeito. A escolha da tela vai ao residente com os outros
+//! ajustes, e a bandeja troca de idioma na hora.
 
 mod en;
 mod pt;
@@ -21,6 +26,7 @@ mod textos;
 
 use std::fmt::Display;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub use textos::Textos;
 
@@ -38,20 +44,41 @@ impl Idioma {
     /// Todos os idiomas.
     pub const TODOS: [Self; 2] = [Self::Ingles, Self::Portugues];
 
+    /// O código da língua, como o sistema a chama e como ela fica no
+    /// `config.ini`.
+    pub const fn codigo(self) -> &'static str {
+        match self {
+            Self::Ingles => "en",
+            Self::Portugues => "pt",
+        }
+    }
+
+    /// O nome do idioma, escrito nele mesmo: é assim que aparece na lista,
+    /// seja qual for o idioma da tela.
+    pub const fn nome(self) -> &'static str {
+        match self {
+            Self::Ingles => "English",
+            Self::Portugues => "Português",
+        }
+    }
+
+    /// O idioma de um código, se o aplicativo o tem.
+    pub fn do_codigo(codigo: &str) -> Option<Self> {
+        Self::TODOS
+            .into_iter()
+            .find(|idioma| idioma.codigo().eq_ignore_ascii_case(codigo.trim()))
+    }
+
     /// O idioma de uma etiqueta do sistema, como `pt-BR`, `pt_PT.UTF-8` ou
-    /// `en-US`. Só a língua conta: o país e o resto são ignorados. O que não
-    /// é português é inglês.
+    /// `en-US`. Só a língua conta: o país e o resto são ignorados. Língua
+    /// que o aplicativo não tem vira o padrão, o inglês.
     pub fn da_etiqueta(etiqueta: &str) -> Self {
         let lingua = etiqueta
             .trim()
             .split(|c: char| !c.is_ascii_alphabetic())
             .next()
             .unwrap_or_default();
-        if lingua.eq_ignore_ascii_case("pt") {
-            Self::Portugues
-        } else {
-            Self::Ingles
-        }
+        Self::do_codigo(lingua).unwrap_or_default()
     }
 
     /// Os textos deste idioma.
@@ -63,17 +90,34 @@ impl Idioma {
     }
 }
 
-/// O idioma em uso, escolhido uma vez por processo.
-static ESCOLHIDO: OnceLock<Idioma> = OnceLock::new();
+/// O idioma do argumento `--idioma=`, que vale por cima de tudo nesta
+/// abertura.
+static DO_ARGUMENTO: OnceLock<Option<Idioma>> = OnceLock::new();
 
-/// Escolhe o idioma ao abrir: o do argumento `--idioma=`, se veio, ou o do
-/// sistema. Tem de rodar antes do primeiro texto; depois dele não muda mais.
+/// A escolha da pessoa: zero é o automático, e os outros são a posição em
+/// [`Idioma::TODOS`] mais um.
+static DA_PESSOA: AtomicUsize = AtomicUsize::new(0);
+
+/// O idioma do sistema, visto uma vez por processo.
+static DO_SISTEMA: OnceLock<Idioma> = OnceLock::new();
+
+/// Guarda o idioma do argumento `--idioma=`, se veio. Roda ao abrir, antes
+/// do primeiro texto.
 pub fn escolher(argumentos: &[String]) {
     let pedido = argumentos
         .iter()
         .find_map(|a| a.strip_prefix("--idioma="))
         .map(Idioma::da_etiqueta);
-    let _ = ESCOLHIDO.set(pedido.unwrap_or_else(do_sistema));
+    let _ = DO_ARGUMENTO.set(pedido);
+}
+
+/// Passa a usar a escolha da pessoa: um idioma, ou `None` para o automático,
+/// que segue o sistema. Vale na hora para todo texto pedido depois.
+pub fn usar(escolha: Option<Idioma>) {
+    let posicao = escolha
+        .and_then(|idioma| Idioma::TODOS.iter().position(|i| *i == idioma))
+        .map_or(0, |posicao| posicao + 1);
+    DA_PESSOA.store(posicao, Ordering::Relaxed);
 }
 
 /// O idioma em uso.
@@ -83,7 +127,14 @@ pub fn atual() -> Idioma {
     if cfg!(test) {
         return Idioma::Portugues;
     }
-    *ESCOLHIDO.get_or_init(do_sistema)
+    if let Some(Some(idioma)) = DO_ARGUMENTO.get() {
+        return *idioma;
+    }
+    DA_PESSOA
+        .load(Ordering::Relaxed)
+        .checked_sub(1)
+        .and_then(|posicao| Idioma::TODOS.get(posicao).copied())
+        .unwrap_or_else(|| *DO_SISTEMA.get_or_init(do_sistema))
 }
 
 /// Os textos do idioma em uso.
@@ -142,6 +193,24 @@ mod testes {
         ] {
             assert_eq!(Idioma::da_etiqueta(etiqueta), Idioma::Ingles, "{etiqueta}");
         }
+    }
+
+    #[test]
+    fn todo_idioma_tem_codigo_e_nome_so_seus() {
+        for idioma in Idioma::TODOS {
+            assert_eq!(Idioma::do_codigo(idioma.codigo()), Some(idioma));
+            assert_eq!(Idioma::da_etiqueta(idioma.codigo()), idioma);
+            assert!(!idioma.nome().is_empty());
+            // "auto" é o automático no `config.ini`.
+            assert_ne!(idioma.codigo(), "auto");
+            for outro in Idioma::TODOS {
+                if outro != idioma {
+                    assert_ne!(outro.codigo(), idioma.codigo());
+                    assert_ne!(outro.nome(), idioma.nome());
+                }
+            }
+        }
+        assert_eq!(Idioma::do_codigo("xx"), None);
     }
 
     #[test]

@@ -45,7 +45,7 @@ use crate::desenho::{self, Rastros, TeclaDeFace};
 use crate::gatilhos::EscolhaDeGatilho;
 use crate::guardados::{self, Guardados};
 use crate::icones::Icone;
-use crate::idioma::{Idioma, Textos, t};
+use crate::idioma::{self, Idioma, Textos, t};
 use crate::inicio;
 use crate::preferencias::{self, Modo};
 use crate::sensores;
@@ -318,6 +318,8 @@ pub struct Aplicativo {
     leitor: navegacao::Leitor,
     /// O que o controle pediu e a janela ainda não atendeu.
     comandos: Vec<Comando>,
+    /// Idioma escolhido na tela Sistema. `None`: automático.
+    idioma: Option<Idioma>,
     tema: Tema,
     desejado: Desejado,
     gatilhos: [EscolhaDeGatilho; 2],
@@ -396,6 +398,7 @@ impl Aplicativo {
     ) -> Self {
         let demonstracao = argumentos.iter().any(|a| a == "--demonstracao");
         let guardados = ola.ajustes;
+        idioma::usar(guardados.idioma);
         let valor = |chave: &str| {
             argumentos
                 .iter()
@@ -447,6 +450,7 @@ impl Aplicativo {
             aviso: None,
             leitor: navegacao::Leitor::default(),
             comandos: Vec::new(),
+            idioma: guardados.idioma,
             tema,
             desejado: guardados.desejado(),
             gatilhos: guardados.gatilhos,
@@ -540,6 +544,7 @@ impl Aplicativo {
     /// Os ajustes como estão agora na interface.
     fn ajustes_agora(&self) -> Guardados {
         Guardados {
+            idioma: self.idioma,
             tema: self.tema,
             luz: self.desejado.luz,
             leds_de_jogador: self.desejado.leds_de_jogador,

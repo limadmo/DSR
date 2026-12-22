@@ -142,7 +142,7 @@ Sem opção nenhuma, ele abre direto na bandeja do sistema. Opções:
 
 Os ajustes ficam em `config.ini`, na pasta de configuração do usuário (`%APPDATA%\DSR` no Windows). Quem já tinha o `ajustes.txt` de versões anteriores não perde nada: na primeira vez o aplicativo lê o arquivo antigo, grava o `config.ini` e deixa o antigo onde está.
 
-A interface sai em inglês ou em português. O aplicativo segue o idioma do sistema: em português, de qualquer país, fica em português; nos outros, em inglês. Para testar, a opção `--idioma=en` ou `--idioma=pt` escolhe na mão.
+A interface sai em inglês ou em português, e a escolha fica na tela Sistema, guardada no `config.ini` (`language`, em `[app]`). Sem escolha, vale o automático: o aplicativo segue o idioma do sistema e, se não tem esse idioma, usa o inglês. Idioma novo no código aparece sozinho na lista. Para testar, a opção `--idioma=en` ou `--idioma=pt` passa por cima da escolha naquela abertura.
 
 ## Para quem desenvolve
 

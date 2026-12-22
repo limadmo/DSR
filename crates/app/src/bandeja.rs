@@ -53,8 +53,9 @@ pub const LADO_NA_JANELA: u32 = 64;
 /// O ícone na bandeja, com o menu.
 pub struct Bandeja {
     icone: TrayIcon,
-    /// Os itens do menu ficam vivos enquanto o ícone existir.
-    _itens: [MenuItem; 2],
+    /// Os itens do menu, "abrir" e "sair": ficam vivos enquanto o ícone
+    /// existir.
+    itens: [MenuItem; 2],
     /// Como o ícone está desenhado agora.
     conectado: Option<bool>,
     /// Dica que aparece com o ponteiro sobre o ícone.
@@ -62,6 +63,14 @@ pub struct Bandeja {
 }
 
 impl Bandeja {
+    /// Põe os itens do menu no idioma em uso agora.
+    pub fn traduzir(&self) {
+        let t = t();
+        let [abrir, sair] = &self.itens;
+        abrir.set_text(t.abrir_o_dsr);
+        sair.set_text(t.sair);
+    }
+
     /// Põe o ícone na bandeja. Cada clique e cada item do menu vira um
     /// [`Pedido`], que vai para `entregar`. Quem chama precisa estar com o
     /// laço de eventos do sistema rodando nesta thread.
@@ -114,7 +123,7 @@ impl Bandeja {
             .map_err(|e| com(t.erro_icone, &[&e]))?;
         Ok(Self {
             icone,
-            _itens: [abrir, sair],
+            itens: [abrir, sair],
             conectado: Some(false),
             dica: "DSR".to_owned(),
         })

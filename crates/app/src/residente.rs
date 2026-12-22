@@ -36,7 +36,7 @@ use winit::window::WindowId;
 use crate::bandeja::{Bandeja, Pedido};
 use crate::canal::{self, Escolhido, Ola, ParaAInterface, ParaOResidente};
 use crate::guardados::Guardados;
-use crate::idioma::{com, t};
+use crate::idioma::{self, com, t};
 use crate::inicio;
 use crate::instancia;
 use crate::servico::{
@@ -386,6 +386,7 @@ pub fn rodar(argumentos: &[String], escuta: Option<TcpListener>) -> Result<(), S
         .map_err(|e| com(t().erro_laco_nao_comecou, &[&e]))?;
     let proxy = laco.create_proxy();
 
+    idioma::usar(ajustes.idioma);
     let escolhas = Escolhas::novas(ajustes);
     let a_vista = Arc::new(AtomicBool::new(false));
     let servico = {
@@ -535,8 +536,18 @@ impl Residente {
         match mensagem {
             ParaOResidente::Aplicar(escolhido) => {
                 let estado = self.servico.estado();
+                let idioma_de_antes = self.escolhas.ajustes.idioma;
                 let comandos = self.escolhas.aplicar(escolhido, &estado, Instant::now());
                 self.mandar_ao_servico(comandos);
+                // A pessoa trocou o idioma na tela: a bandeja troca junto.
+                let idioma = self.escolhas.ajustes.idioma;
+                if idioma != idioma_de_antes {
+                    idioma::usar(idioma);
+                    if let Some(bandeja) = &self.bandeja {
+                        bandeja.traduzir();
+                    }
+                    self.mostrar_na_bandeja(&estado);
+                }
             }
             ParaOResidente::Vibrar {
                 esquerdo,

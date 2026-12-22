@@ -273,6 +273,10 @@ pub const EN: Textos = Textos {
     virtual_so_bluetooth: "for now, only with the controller over Bluetooth",
 
     sistema_ajuda: "How the app lives with the system.",
+    idioma: "Language",
+    idioma_automatico: "Automatic",
+    idioma_nota: "Automatic follows the language of the system. Without a match, the app uses \
+        English.",
     comecar_com_o_sistema: "Start with the system",
     comecar_com_o_sistema_nota: "When you sign in, the app opens by itself, hidden in the tray.",
     demo_sistema: "In demo mode the system isn't touched: the switch only changes here.",

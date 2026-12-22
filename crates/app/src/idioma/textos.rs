@@ -281,6 +281,9 @@ textos! {
 
     // Sistema.
     sistema_ajuda,
+    idioma,
+    idioma_automatico,
+    idioma_nota,
     comecar_com_o_sistema,
     comecar_com_o_sistema_nota,
     demo_sistema,

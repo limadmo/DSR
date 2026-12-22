@@ -275,6 +275,10 @@ pub const PT: Textos = Textos {
     virtual_so_bluetooth: "por enquanto, só com o controle pelo Bluetooth",
 
     sistema_ajuda: "Como o aplicativo convive com o sistema.",
+    idioma: "Idioma",
+    idioma_automatico: "Automático",
+    idioma_nota: "O automático segue o idioma do sistema. Se o aplicativo não tem esse idioma, \
+        usa o inglês.",
     comecar_com_o_sistema: "Começar com o sistema",
     comecar_com_o_sistema_nota: "Ao entrar no sistema, o aplicativo abre sozinho, escondido na \
         bandeja.",
