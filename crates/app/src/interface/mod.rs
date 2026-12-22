@@ -667,7 +667,9 @@ impl Aplicativo {
     /// que o foco pousa aparece logo à direita, sem precisar escolher; ✕ ou
     /// a seta para a direita entram nela.
     fn lateral(&mut self, ui: &mut egui::Ui) {
-        const ALTURA_DO_GRUPO: f32 = 24.0;
+        // O nome do grupo fica acima do alcance do anel do foco do item de
+        // baixo, que passa 6 pontos da borda dele.
+        const ALTURA_DO_GRUPO: f32 = 32.0;
         let p = tema::paleta(ui);
         self.borda_da_lateral = ui.max_rect().right() + f32::from(MARGEM_DA_LATERAL);
         let (rect, _) =
@@ -729,7 +731,7 @@ impl Aplicativo {
                             egui::Sense::hover(),
                         );
                         ui.painter().text(
-                            egui::pos2(rect.left() + 10.0, rect.bottom() - 4.0),
+                            egui::pos2(rect.left() + 10.0, rect.bottom() - 11.0),
                             egui::Align2::LEFT_BOTTOM,
                             nome.to_uppercase(),
                             egui::FontId::proportional(11.5),
