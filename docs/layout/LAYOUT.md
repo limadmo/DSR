@@ -13,6 +13,8 @@ Organização final de 21/12/2026, pedida pelo dono depois de testar duas outras
 
 Teclado na tela: saiu de vez do projeto (dono, 21/12/2026, no teste no Windows). O aplicativo não tem mais essa tela. O protótipo teclas.html e a captura dele ficam só como registro do que foi estudado e não devem ser implementados.
 
+Padrão para voltar aos ajustes de fábrica (dono, 21/12/2026): toda tela de ajuste que tem um padrão mostra o botão "Restaurar o padrão" no alto, à direita do título, apagado enquanto a tela já está no padrão. Vale hoje para Luz e Gatilhos. Nada de botão com outro nome ou em outro lugar para a mesma coisa.
+
 No protótipo a barra aparece em todas as telas; a troca de tela ao pousar o foco e os textos de dentro de algumas telas ainda são os da versão anterior.
 
 Também de 21/12/2026: o Menu rápido ganhou o grupo Janela (sair da tela cheia, fechar a janela e encerrar o DSR com confirmação), porque em tela cheia os botões do sistema somem e não havia como sair só com o controle.

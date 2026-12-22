@@ -729,12 +729,30 @@ impl Aplicativo {
     }
 
     pub(super) fn pagina_gatilhos(&mut self, ui: &mut Ui, estado: &Estado) {
-        desenho::cabecalho(
+        // O mesmo botão da Luz, no mesmo lugar: restaura o que vem de fábrica,
+        // os dois gatilhos soltos.
+        let no_padrao = self
+            .gatilhos
+            .iter()
+            .all(|escolha| escolha.tipo == TipoDeEfeito::Livre);
+        let mut mudou = false;
+        desenho::cabecalho_com_lado(
             ui,
             "Gatilhos",
             "Efeitos dos gatilhos adaptáveis. Aperte L2 e R2 para sentir.",
+            |ui| {
+                if ui
+                    .add_enabled(!no_padrao, egui::Button::new("Restaurar o padrão"))
+                    .on_hover_text("Solta os dois gatilhos, sem resistência.")
+                    .clicked()
+                {
+                    for escolha in &mut self.gatilhos {
+                        escolha.tipo = TipoDeEfeito::Livre;
+                    }
+                    mudou = true;
+                }
+            },
         );
-        let mut mudou = false;
         let cursos = estado
             .entrada
             .as_ref()
@@ -800,13 +818,6 @@ impl Aplicativo {
                 }
             });
         });
-        ui.add_space(12.0);
-        if ui.button("Soltar os dois gatilhos").clicked() {
-            for escolha in &mut self.gatilhos {
-                escolha.tipo = TipoDeEfeito::Livre;
-            }
-            mudou = true;
-        }
         if mudou {
             let [esquerdo, direito] = self.gatilhos;
             self.desejado.gatilho_esquerdo = esquerdo.efeito();
