@@ -9,11 +9,12 @@
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use ds_hid::Controle;
 use ds_nucleo::Transporte;
@@ -80,21 +81,58 @@ pub fn ferramentas_instaladas() -> Result<(), String> {
     Ok(())
 }
 
+/// Quanto esperar por uma ferramenta antes de desistir dela.
+const PRAZO_DA_FERRAMENTA: Duration = Duration::from_secs(10);
+/// Quanto esperar pelo `usbip.exe detach`. Ele às vezes não volta (issue 61),
+/// e fechar o servidor logo depois já desanexa.
+const PRAZO_PARA_DESANEXAR: Duration = Duration::from_secs(3);
+/// De quanto em quanto olhar se a ferramenta acabou.
+const PASSO_DA_ESPERA: Duration = Duration::from_millis(20);
+
 /// Roda uma ferramenta e devolve a saída. Falha com a mensagem dela.
 fn rodar(programa: &PathBuf, argumentos: &[&str]) -> Result<String, String> {
-    let saida = Command::new(programa)
+    rodar_ate(programa, argumentos, PRAZO_DA_FERRAMENTA)
+}
+
+/// Como [`rodar`], com o prazo dado. A ferramenta que não volta no prazo é
+/// encerrada: sem isso, quem espera por ela ficava preso para sempre, e com
+/// ele o aplicativo inteiro na hora de sair (issue 61).
+fn rodar_ate(programa: &PathBuf, argumentos: &[&str], prazo: Duration) -> Result<String, String> {
+    let nome = programa
+        .file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    let mut filho = Command::new(programa)
         .args(argumentos)
         .creation_flags(SEM_JANELA)
-        .output()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|e| format!("{} não abriu: {e}", programa.display()))?;
+    let limite = Instant::now() + prazo;
+    let mut estourou = false;
+    loop {
+        match filho.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() < limite => thread::sleep(PASSO_DA_ESPERA),
+            Ok(None) | Err(_) => {
+                estourou = true;
+                let _ = filho.kill();
+                break;
+            }
+        }
+    }
+    let saida = filho
+        .wait_with_output()
+        .map_err(|e| format!("{nome} não respondeu: {e}"))?;
+    if estourou {
+        return Err(format!("{nome} não respondeu a tempo"));
+    }
     let texto = String::from_utf8_lossy(&saida.stdout).into_owned();
     if saida.status.success() {
         Ok(texto)
     } else {
         let erro = String::from_utf8_lossy(&saida.stderr);
-        let nome = programa
-            .file_name()
-            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         Err(format!(
             "{nome} falhou: {}",
             erro.trim().lines().last().unwrap_or(texto.trim())
@@ -328,7 +366,11 @@ impl Drop for Virtual {
             usbip(),
             *self.porta.lock().unwrap_or_else(PoisonError::into_inner),
         ) {
-            let _ = rodar(&programa, &["detach", "-p", &porta.to_string()]);
+            let _ = rodar_ate(
+                &programa,
+                &["detach", "-p", &porta.to_string()],
+                PRAZO_PARA_DESANEXAR,
+            );
         }
         self.parar.store(true, Ordering::Relaxed);
         // Destrava a espera por conexão, se não houver nenhuma.

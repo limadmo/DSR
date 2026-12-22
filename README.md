@@ -3,7 +3,7 @@
 **Tudo o que o controle do PS5 sabe fazer, no seu PC.**
 
 <p align="center">
-  <img src="docs/imagens/controle.png" alt="Aba Controle do DSR: o DualSense em 3D, com atalhos para luz, gatilhos, touchpad e bateria" width="900">
+  <img src="docs/imagens/controle.png" alt="Tela Início do DSR: o DualSense desenhado, com o resumo da luz, dos gatilhos, do mouse e da bateria" width="900">
 </p>
 
 O DualSense tem luz, gatilhos que resistem ao dedo, touchpad, giroscópio, alto-falante e microfone. No PC, quase nada disso aparece. O DSR é um aplicativo que liga esses recursos e deixa você ajustar cada um, com o controle na tela em 3D mexendo junto com o que você aperta.
@@ -17,36 +17,36 @@ Feito em Rust, para Windows, Linux e macOS.
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/imagens/luz.png" alt="Aba Luz"><br>
+      <img src="docs/imagens/luz.png" alt="Tela Luz"><br>
       <b>Luz</b><br>
       Cor, brilho e efeito da barra de luz: fixa, respirar, arco-íris ou a cor da bateria. Os LEDs de jogador também.
     </td>
     <td width="50%" valign="top">
-      <img src="docs/imagens/gatilhos.png" alt="Aba Gatilhos"><br>
+      <img src="docs/imagens/gatilhos.png" alt="Tela Gatilhos"><br>
       <b>Gatilhos adaptáveis</b><br>
       Resistência, arma ou vibração no L2 e no R2, cada um com os seus ajustes. Você sente no dedo na hora.
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/imagens/touchpad.png" alt="Aba Touchpad"><br>
+      <img src="docs/imagens/touchpad.png" alt="Tela Touchpad"><br>
       <b>Touchpad como mouse</b><br>
       Mover, clicar e rolar com dois dedos, com sensibilidade e aceleração. Vale para o sistema todo.
     </td>
     <td width="50%" valign="top">
-      <img src="docs/imagens/sensores.png" alt="Aba Sensores"><br>
-      <b>Sensores</b><br>
-      Giroscópio, acelerômetro e inclinação ao vivo, com gráfico e calibração.
+      <img src="docs/imagens/testar.png" alt="Tela Testar"><br>
+      <b>Testar</b><br>
+      As teclas, a vibração, o giroscópio, o acelerômetro e a inclinação ao vivo, com gráfico e calibração, numa tela só.
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/imagens/audio.png" alt="Aba Áudio"><br>
+      <img src="docs/imagens/audio.png" alt="Tela Som"><br>
       <b>Som pelo Bluetooth</b><br>
       O alto-falante do controle toca o som do PC. O botão de mudo, a chave na tela e a luz laranja andam juntos, e um medidor mostra a sua voz no microfone.
     </td>
     <td width="50%" valign="top">
-      <img src="docs/imagens/jogos.png" alt="Aba Configurações, com o cartão Controle para os jogos"><br>
+      <img src="docs/imagens/jogos.png" alt="Tela Jogos, com a escolha do controle que os jogos veem"><br>
       <b>Controle para os jogos (experimental)</b><br>
       Os jogos passam a ver um controle Xbox ou um DualSense de cabo, mesmo com o seu ligado pelo Bluetooth. Veja o estado mais abaixo.
     </td>
@@ -79,7 +79,7 @@ dsr --demonstracao --janela
 
 ## Controle para os jogos
 
-Muitos jogos de PC só entendem controle de Xbox, e os que entendem o DualSense costumam pedir o cabo. Na aba Configurações você escolhe o que os jogos veem:
+Muitos jogos de PC só entendem controle de Xbox, e os que entendem o DualSense costumam pedir o cabo. Na tela Jogos você escolhe o que os jogos veem:
 
 - **Controle Xbox:** um Xbox 360 com fio, virtual.
 - **DualSense de cabo:** um DualSense virtual, com a placa de som dele.
@@ -102,7 +102,7 @@ O aplicativo faz a ponte com o controle real pelo Bluetooth e devolve a ele a vi
 
 ## Cuidados conhecidos
 
-- **Steam aberta + microfone pelo Bluetooth:** ligar o medidor de voz com a Steam aberta derrubou o controle nos testes. Feche a Steam antes de ligar. A aba Áudio avisa quando a Steam está aberta.
+- **Steam aberta + microfone pelo Bluetooth:** ligar o medidor de voz com a Steam aberta derrubou o controle nos testes. Feche a Steam antes de ligar. A tela Som avisa quando a Steam está aberta.
 - **Game Bar do Windows (Win+G):** com ela aberta, o touchpad e os botões não chegam a ela. É um limite do Windows.
 
 ## Como instalar
@@ -135,8 +135,8 @@ Sem opção nenhuma, ele abre direto na bandeja do sistema. Opções:
 | Opção | O que faz |
 |---|---|
 | `--janela` | Abre com a janela à vista. |
-| `--pagina=<nome>` | Abre numa aba: `Controle`, `Luz`, `Gatilhos`, `Touchpad`, `Sensores`, `Áudio`, `Temas`, `Configurações`, `Sobre`. |
-| `--tema=<nome>` | Usa um tema nesta abertura, pelo nome da aba Temas (por exemplo, `--tema=Escuro`). |
+| `--pagina=<nome>` | Abre numa tela, pelo nome que aparece na barra: `Início`, `Luz`, `Gatilhos`, `Som`, `Touchpad`, `Testar`, `Jogos`, `Aparência`, `Sistema`, `Sobre`. |
+| `--tema=<nome>` | Usa um tema nesta abertura, pelo nome que aparece na tela Aparência (por exemplo, `--tema=Escuro`). |
 | `--demonstracao` | Usa um controle imaginário; nada do sistema é tocado. |
 | `--sair` | Fecha a cópia que já está aberta. |
 

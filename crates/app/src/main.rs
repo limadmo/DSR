@@ -45,6 +45,8 @@ mod tema;
 mod video;
 
 use std::process::ExitCode;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use bandeja::Pedido;
 use canal::Ola;
@@ -52,6 +54,9 @@ use interface::Ligacao;
 
 /// Quantas vezes procurar a cópia que tem a porta antes de desistir dela.
 const TENTATIVAS_DE_AVISAR: u32 = 3;
+/// Quanto o `--sair` espera a cópia que está rodando acabar: a janela fechar,
+/// o serviço parar e, no pior caso, o prazo que ela mesma se dá.
+const ESPERA_PELA_SAIDA: Duration = Duration::from_secs(20);
 
 fn main() -> ExitCode {
     let argumentos: Vec<String> = std::env::args().skip(1).collect();
@@ -79,8 +84,19 @@ fn ficar_residente(argumentos: &[String]) -> Result<(), String> {
     };
     // Encerrar é com a cópia que está rodando; sem ela, não há o que fazer.
     if pedido == Pedido::Sair {
-        instancia::avisar_a_aberta(pedido);
-        return Ok(());
+        if !instancia::avisar_a_aberta(pedido) {
+            return Ok(());
+        }
+        // O pedido foi entregue; só acabou quando a porta ficou livre. Quem
+        // chama `--sair` (um instalador, um roteiro) sabe então se pode seguir.
+        let limite = Instant::now() + ESPERA_PELA_SAIDA;
+        while Instant::now() < limite {
+            if instancia::escutar().is_some() {
+                return Ok(());
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        return Err("o DSR não encerrou a tempo".to_owned());
     }
     // Quem consegue a porta é a primeira cópia, e segue sem esperar por
     // ninguém: procurar antes uma cópia que não existe custava quase meio

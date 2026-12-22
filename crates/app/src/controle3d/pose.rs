@@ -197,7 +197,7 @@ pub struct EstadoDasPecas {
     pub led_do_mudo: bool,
     /// O botão PS no estilo do botão Guia do Xbox.
     pub botao_xbox: bool,
-    /// Frente e lados do controle inteiro, em radianos (aba Sensores).
+    /// Frente e lados do controle inteiro, em radianos (tela Testar).
     pub inclinacao: [f32; 2],
 }
 

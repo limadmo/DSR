@@ -26,7 +26,6 @@
 //! segue o controle ao vivo cai para 10 quadros por segundo
 //! ([`desenho::animar_ao_vivo`]).
 
-mod laboratorio;
 mod ligacao;
 mod navegacao;
 mod paginas;
@@ -161,14 +160,12 @@ enum Pagina {
     Atalhos,
     /// O que os jogos reconhecem.
     Jogar,
-    /// Teclado na tela.
-    Teclado,
-    /// Testar teclas e vibração.
+    /// Testar teclas, vibração e movimento, com um controle só na tela
+    /// (dono, 21/12/2026, issue 56: antes o movimento tinha tela própria).
     Controle,
     Luz,
     Gatilhos,
     Touchpad,
-    Sensores,
     Audio,
     Temas,
     Configuracoes,
@@ -176,16 +173,14 @@ enum Pagina {
 }
 
 impl Pagina {
-    const TODAS: [Self; 13] = [
+    const TODAS: [Self; 11] = [
         Self::Inicio,
         Self::Atalhos,
         Self::Jogar,
-        Self::Teclado,
         Self::Controle,
         Self::Luz,
         Self::Gatilhos,
         Self::Touchpad,
-        Self::Sensores,
         Self::Audio,
         Self::Temas,
         Self::Configuracoes,
@@ -194,7 +189,7 @@ impl Pagina {
 
     /// A barra da esquerda: os grupos, com o nome (vazio para tela solta) e
     /// as telas, na ordem em que aparecem.
-    const GRUPOS: [(&'static str, &'static [Self]); 5] = [
+    const GRUPOS: [(&'static str, &'static [Self]); 4] = [
         ("", &[Self::Inicio]),
         (
             "Controle",
@@ -202,11 +197,10 @@ impl Pagina {
                 Self::Luz,
                 Self::Gatilhos,
                 Self::Audio,
-                Self::Sensores,
+                Self::Touchpad,
                 Self::Controle,
             ],
         ),
-        ("Mouse e teclado", &[Self::Touchpad, Self::Teclado]),
         ("Jogos", &[Self::Jogar]),
         (
             "Aplicativo",
@@ -216,11 +210,11 @@ impl Pagina {
 
     const fn icone(self) -> Icone {
         match self {
-            Self::Inicio | Self::Controle | Self::Jogar => Icone::Controle,
+            Self::Inicio | Self::Jogar => Icone::Controle,
+            Self::Controle => Icone::Sensores,
             Self::Luz => Icone::Luz,
             Self::Gatilhos => Icone::Gatilhos,
-            Self::Atalhos | Self::Touchpad | Self::Teclado => Icone::Touchpad,
-            Self::Sensores => Icone::Sensores,
+            Self::Atalhos | Self::Touchpad => Icone::Touchpad,
             Self::Audio => Icone::Audio,
             Self::Temas => Icone::Temas,
             Self::Configuracoes => Icone::Configuracoes,
@@ -234,12 +228,10 @@ impl Pagina {
             Self::Inicio => "Início",
             Self::Atalhos => "Menu rápido",
             Self::Jogar => "Jogos",
-            Self::Teclado => "Teclado",
             Self::Controle => "Testar",
             Self::Luz => "Luz",
             Self::Gatilhos => "Gatilhos",
-            Self::Touchpad => "Mouse",
-            Self::Sensores => "Movimento",
+            Self::Touchpad => "Touchpad",
             Self::Audio => "Som",
             Self::Temas => "Aparência",
             Self::Configuracoes => "Sistema",
@@ -303,9 +295,6 @@ pub struct Aplicativo {
     /// Um aviso curto no pé da janela, e até quando ele fica (relógio da
     /// interface).
     aviso: Option<(String, f64)>,
-    /// O que está escrito no teclado da tela, e se as letras saem maiúsculas.
-    texto: String,
-    maiusculas: bool,
     /// As teclas do controle que navegam.
     leitor: navegacao::Leitor,
     /// O que o controle pediu e a janela ainda não atendeu.
@@ -439,8 +428,6 @@ impl Aplicativo {
             },
             aviso_do_modo: None,
             aviso: None,
-            texto: String::new(),
-            maiusculas: true,
             leitor: navegacao::Leitor::default(),
             comandos: Vec::new(),
             tema,
@@ -680,7 +667,9 @@ impl Aplicativo {
     /// que o foco pousa aparece logo à direita, sem precisar escolher; ✕ ou
     /// a seta para a direita entram nela.
     fn lateral(&mut self, ui: &mut egui::Ui) {
-        const ALTURA_DO_GRUPO: f32 = 24.0;
+        // O nome do grupo fica acima do alcance do anel do foco do item de
+        // baixo, que passa 6 pontos da borda dele.
+        const ALTURA_DO_GRUPO: f32 = 32.0;
         let p = tema::paleta(ui);
         self.borda_da_lateral = ui.max_rect().right() + f32::from(MARGEM_DA_LATERAL);
         let (rect, _) =
@@ -742,7 +731,7 @@ impl Aplicativo {
                             egui::Sense::hover(),
                         );
                         ui.painter().text(
-                            egui::pos2(rect.left() + 10.0, rect.bottom() - 4.0),
+                            egui::pos2(rect.left() + 10.0, rect.bottom() - 11.0),
                             egui::Align2::LEFT_BOTTOM,
                             nome.to_uppercase(),
                             egui::FontId::proportional(11.5),
@@ -762,7 +751,7 @@ impl Aplicativo {
                         }
                         foco_na_barra |= resposta.has_focus();
                         if resposta.clicked() {
-                            entrar = Some(pagina);
+                            entrar = Some((pagina, resposta.id));
                         } else if resposta.has_focus() && self.pagina != pagina {
                             mostrar = Some((pagina, resposta.id));
                         }
@@ -774,10 +763,14 @@ impl Aplicativo {
         if ui.ctx().memory(|memoria| memoria.focused()).is_some() {
             self.foco_na_barra = foco_na_barra;
         }
-        if let Some(pagina) = entrar {
+        if let Some((pagina, item)) = entrar {
             // Escolher o item entra na tela: o foco vai para o começo dela.
+            // O item escolhido passa a ser o da tela aberta já neste quadro: numa
+            // tela sem nada para focar (o Início), o foco volta para ele. Com o
+            // item da tela anterior, o foco pousava lá e a tela voltava sozinha.
             self.historico.clear();
             self.trocar(ui.ctx(), pagina, Foco::Primeiro);
+            self.item_da_lateral = Some(item);
         } else if let Some((pagina, item)) = mostrar {
             // O foco só pousou no item: a tela aparece, e o foco fica aqui.
             self.historico.clear();
@@ -1439,12 +1432,10 @@ impl eframe::App for Aplicativo {
                             Pagina::Inicio => self.pagina_inicio(ui, &estado),
                             Pagina::Atalhos => self.pagina_atalhos(ui, &estado),
                             Pagina::Jogar => self.pagina_jogar(ui, &estado),
-                            Pagina::Teclado => self.pagina_teclado(ui),
                             Pagina::Controle => self.pagina_controle(ui, &estado),
                             Pagina::Luz => self.pagina_luz(ui, &estado),
                             Pagina::Gatilhos => self.pagina_gatilhos(ui, &estado),
                             Pagina::Touchpad => self.pagina_touchpad(ui, &estado),
-                            Pagina::Sensores => self.pagina_sensores(ui, &estado),
                             Pagina::Audio => self.pagina_audio(ui, &estado),
                             Pagina::Temas => self.pagina_temas(ui),
                             Pagina::Configuracoes => self.pagina_configuracoes(ui),

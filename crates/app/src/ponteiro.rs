@@ -19,6 +19,8 @@ const DENTE_DA_RODA: i32 = 120;
 /// Ponteiro do sistema, aberto na primeira vez que é preciso.
 pub struct Ponteiro {
     enigo: Option<Enigo>,
+    /// Se o pedido de permissão já foi mostrado nesta abertura do aplicativo.
+    ja_pediu: bool,
     resto_vertical: i32,
     resto_horizontal: i32,
 }
@@ -28,6 +30,7 @@ impl Ponteiro {
     pub const fn novo() -> Self {
         Self {
             enigo: None,
+            ja_pediu: false,
             resto_vertical: 0,
             resto_horizontal: 0,
         }
@@ -94,12 +97,53 @@ impl Ponteiro {
 
     fn sistema(&mut self) -> Result<&mut Enigo, String> {
         if self.enigo.is_none() {
-            let enigo = Enigo::new(&Settings::default())
+            let enigo = Enigo::new(&self.ajustes_da_abertura())
                 .map_err(|e| format!("o sistema não deixou controlar o mouse: {e}"))?;
             self.enigo = Some(enigo);
         }
         self.enigo
             .as_mut()
             .ok_or_else(|| "o ponteiro do sistema não abriu".to_owned())
+    }
+
+    /// Os ajustes de cada tentativa de abrir o ponteiro.
+    ///
+    /// No macOS, abrir sem a permissão de Acessibilidade faz o sistema
+    /// mostrar o pedido. A abertura é tentada de novo a cada toque enquanto
+    /// falhar, então só a primeira tentativa pede: as seguintes conferem em
+    /// silêncio se a permissão já foi dada. Nos outros sistemas a opção não
+    /// faz nada.
+    fn ajustes_da_abertura(&mut self) -> Settings {
+        let pedir = !self.ja_pediu;
+        self.ja_pediu = true;
+        Settings {
+            open_prompt_to_get_permissions: pedir,
+            ..Settings::default()
+        }
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::Ponteiro;
+
+    #[test]
+    fn so_a_primeira_tentativa_de_abrir_pede_a_permissao() {
+        let mut ponteiro = Ponteiro::novo();
+        assert!(
+            ponteiro
+                .ajustes_da_abertura()
+                .open_prompt_to_get_permissions
+        );
+        assert!(
+            !ponteiro
+                .ajustes_da_abertura()
+                .open_prompt_to_get_permissions
+        );
+        assert!(
+            !ponteiro
+                .ajustes_da_abertura()
+                .open_prompt_to_get_permissions
+        );
     }
 }
