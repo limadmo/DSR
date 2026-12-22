@@ -56,8 +56,9 @@ impl Modo {
     pub const fn nome(self) -> &'static str {
         match self {
             Self::Automatico => "Automático",
-            Self::Tv => "TV",
-            Self::Mesa => "Mesa",
+            // Os nomes dizem o tamanho, e não o lugar (dono, 21/12/2026).
+            Self::Tv => "Expandido",
+            Self::Mesa => "Compacto",
         }
     }
 
@@ -66,7 +67,7 @@ impl Modo {
         match self {
             Self::Automatico => "Segue o tamanho da janela",
             Self::Tv => "Tudo maior, para ler do sofá",
-            Self::Mesa => "Compacto, para usar de perto",
+            Self::Mesa => "Tudo menor, para usar de perto",
         }
     }
 }

@@ -47,7 +47,7 @@ Abra inicio.html no navegador a partir da pasta local. Cada HTML abre diretament
 | [gatilhos.html](gatilhos.html) | Gatilhos | Regular cada lado e liberar os dois | [PNG](imagens/gatilhos.png) |
 | [sensores.html](sensores.html) | Sensores | Interpretar movimento e calibrar | [PNG](imagens/sensores.png) |
 | [audio.html](audio.html) | Áudio | Separar saída, cópia do PC e microfone | [PNG](imagens/audio.png) |
-| [temas.html](temas.html) | Aparência | TV ou mesa, mais cinco opções de cor | [PNG](imagens/temas.png) |
+| [temas.html](temas.html) | Aparência | Automático, Expandido ou Compacto (antes Automático, TV e Mesa; nomes do dono, 21/12/2026), mais cinco opções de cor | [PNG](imagens/temas.png) |
 | [sistema.html](sistema.html) | Configurações | Inicialização, bandeja e preferências | [PNG](imagens/sistema.png) |
 | [sobre.html](sobre.html) | Sobre | Informar limitações e versão | [PNG](imagens/sobre.png) |
 | [futuro.html](futuro.html) | Laboratório | Descobrir ideias em avaliação | [PNG](imagens/futuro.png) |
