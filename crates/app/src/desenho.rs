@@ -1116,8 +1116,8 @@ pub fn touchpad(ui: &mut Ui, rastros: &Rastros, clicado: bool, largura: f32) {
         Stroke::new(1.0, p.texto_fraco.gamma_multiply(0.25)),
     );
     for (texto, x) in [
-        ("botão esquerdo", rect.left() + 12.0),
-        ("botão direito", meio + 12.0),
+        (crate::idioma::t().botao_esquerdo, rect.left() + 12.0),
+        (crate::idioma::t().botao_direito, meio + 12.0),
     ] {
         pintor.text(
             pos2(x, rect.bottom() - 14.0),

@@ -30,6 +30,7 @@ mod dualsense;
 mod gatilhos;
 mod guardados;
 mod icones;
+mod idioma;
 mod inicio;
 mod instancia;
 mod interface;
@@ -50,6 +51,7 @@ use std::time::{Duration, Instant};
 
 use bandeja::Pedido;
 use canal::Ola;
+use idioma::{com, t};
 use interface::Ligacao;
 
 /// Quantas vezes procurar a cópia que tem a porta antes de desistir dela.
@@ -60,6 +62,8 @@ const ESPERA_PELA_SAIDA: Duration = Duration::from_secs(20);
 
 fn main() -> ExitCode {
     let argumentos: Vec<String> = std::env::args().skip(1).collect();
+    // Antes de qualquer texto: o idioma vale para o processo inteiro.
+    idioma::escolher(&argumentos);
     let resultado = if argumentos.iter().any(|a| a == residente::MODO_INTERFACE) {
         abrir_a_interface(&argumentos)
     } else {
@@ -96,7 +100,7 @@ fn ficar_residente(argumentos: &[String]) -> Result<(), String> {
             }
             thread::sleep(Duration::from_millis(100));
         }
-        return Err("o DSR não encerrou a tempo".to_owned());
+        return Err(t().erro_nao_encerrou.to_owned());
     }
     // Quem consegue a porta é a primeira cópia, e segue sem esperar por
     // ninguém: procurar antes uma cópia que não existe custava quase meio
@@ -128,7 +132,7 @@ fn abrir_a_interface(argumentos: &[String]) -> Result<(), String> {
             break;
         }
     }
-    resultado.map_err(|e| format!("a janela não abriu: {e}"))
+    resultado.map_err(|e| com(t().erro_janela_nao_abriu, &[&e]))
 }
 
 /// Abre a janela e a mantém até ela fechar.
@@ -150,9 +154,7 @@ fn abrir(
             tentativa.conferir(cc)?;
             // A ligação só passa adiante depois que a placa de vídeo serviu:
             // numa segunda tentativa ela ainda está aqui.
-            let (ligacao, ola) = ligacao
-                .take()
-                .ok_or("a ligação com o DSR já foi usada por outra janela")?;
+            let (ligacao, ola) = ligacao.take().ok_or(t().erro_ligacao_usada)?;
             Ok(Box::new(interface::Aplicativo::novo(
                 cc, argumentos, ligacao, ola,
             )))

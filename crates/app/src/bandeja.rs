@@ -17,6 +17,7 @@ use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 use crate::dualsense;
+use crate::idioma::{com, t};
 
 /// O que pediram ao aplicativo, pela bandeja ou por outra cópia dele.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,11 +71,12 @@ impl Bandeja {
     /// O sistema não aceitou o ícone, por exemplo num ambiente gráfico sem
     /// bandeja.
     pub fn nova(entregar: impl Fn(Pedido) + Clone + Send + Sync + 'static) -> Result<Self, String> {
-        let abrir = MenuItem::new("Abrir o DSR", true, None);
-        let sair = MenuItem::new("Sair", true, None);
+        let t = t();
+        let abrir = MenuItem::new(t.abrir_o_dsr, true, None);
+        let sair = MenuItem::new(t.sair, true, None);
         let menu = Menu::new();
         menu.append_items(&[&abrir, &PredefinedMenuItem::separator(), &sair])
-            .map_err(|e| format!("menu da bandeja: {e}"))?;
+            .map_err(|e| com(t.erro_menu, &[&e]))?;
 
         let (id_abrir, id_sair) = (abrir.id().clone(), sair.id().clone());
         let entregar_do_menu = entregar.clone();
@@ -109,7 +111,7 @@ impl Bandeja {
             .with_tooltip("DSR")
             .with_icon(icone(false)?)
             .build()
-            .map_err(|e| format!("ícone da bandeja: {e}"))?;
+            .map_err(|e| com(t.erro_icone, &[&e]))?;
         Ok(Self {
             icone,
             _itens: [abrir, sair],
@@ -139,7 +141,7 @@ impl Bandeja {
 fn icone(conectado: bool) -> Result<Icon, String> {
     let rgba = desenhar(conectado, LADO_NA_BANDEJA);
     Icon::from_rgba(rgba, LADO_NA_BANDEJA, LADO_NA_BANDEJA)
-        .map_err(|e| format!("desenho do ícone: {e}"))
+        .map_err(|e| com(t().erro_desenho_do_icone, &[&e]))
 }
 
 /// O ícone da janela, com o controle conectado.

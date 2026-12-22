@@ -21,6 +21,7 @@ use std::time::Duration;
 use eframe::egui;
 
 use crate::canal::{self, Ola, ParaAInterface, ParaOResidente};
+use crate::idioma::{com, t};
 use crate::servico::Estado;
 
 /// Quanto esperar pela primeira mensagem do residente. Ele a manda assim que
@@ -82,12 +83,10 @@ impl Ligacao {
         thread::Builder::new()
             .name("do residente".to_owned())
             .spawn(move || leitor.ler(entrada, &envia_ola))
-            .map_err(|e| format!("a thread do canal não começou: {e}"))?;
-        let ola = ola.recv_timeout(ESPERA_PELO_OLA).map_err(|_| {
-            "o DSR não respondeu. A janela é aberta pelo próprio DSR: abra o aplicativo \
-                 sem argumentos"
-                .to_owned()
-        })??;
+            .map_err(|e| com(t().erro_thread_do_canal, &[&e]))?;
+        let ola = ola
+            .recv_timeout(ESPERA_PELO_OLA)
+            .map_err(|_| t().erro_sem_resposta.to_owned())??;
         let ligacao = Self {
             estado,
             saida: Mutex::new(Box::new(saida)),
@@ -146,8 +145,8 @@ impl Leitor {
                 *travar(&self.estado) = primeira.estado.clone();
                 Ok(primeira)
             }
-            Ok(Some(_)) => Err("o DSR começou a conversa pelo meio".to_owned()),
-            Ok(None) => Err("o DSR fechou o canal antes de começar".to_owned()),
+            Ok(Some(_)) => Err(t().erro_conversa_pelo_meio.to_owned()),
+            Ok(None) => Err(t().erro_canal_fechado.to_owned()),
             Err(erro) => Err(erro),
         };
         let comecou = primeira.is_ok();
@@ -194,7 +193,7 @@ impl Leitor {
 
 /// A próxima mensagem do residente. `None` quando ele fechou o canal.
 fn proxima(entrada: &mut impl Read) -> Result<Option<ParaAInterface>, String> {
-    let Some(corpo) = canal::ler(entrada).map_err(|e| format!("canal com o DSR: {e}"))? else {
+    let Some(corpo) = canal::ler(entrada).map_err(|e| com(t().erro_canal, &[&e]))? else {
         return Ok(None);
     };
     ParaAInterface::de_bytes(&corpo)

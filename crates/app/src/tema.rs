@@ -11,6 +11,8 @@
 
 use std::f32::consts::TAU;
 
+use crate::idioma::{Textos, t};
+
 use eframe::egui::{
     self, Color32, CornerRadius, FontId, Id, Margin, Mesh, Painter, Pos2, Rect, Stroke, Style,
     TextStyle, Theme, ThemePreference, Vec2, vec2,
@@ -161,24 +163,30 @@ impl Tema {
     ];
 
     /// Nome na tela.
-    pub const fn nome(self) -> &'static str {
+    pub fn nome(self) -> &'static str {
+        self.nome_em(t())
+    }
+
+    /// Nome na tela, nos textos de um idioma.
+    pub const fn nome_em(self, t: &Textos) -> &'static str {
         match self {
-            Self::Sistema => "Seguir o sistema",
-            Self::Claro => "Claro",
-            Self::Escuro => "Escuro",
-            Self::Ps5 => "Estilo PS5",
-            Self::Xbox => "Estilo Xbox",
+            Self::Sistema => t.tema_sistema,
+            Self::Claro => t.tema_claro,
+            Self::Escuro => t.tema_escuro,
+            Self::Ps5 => t.tema_ps5,
+            Self::Xbox => t.tema_xbox,
         }
     }
 
     /// Frase curta sobre o tema.
-    pub const fn descricao(self) -> &'static str {
+    pub fn descricao(self) -> &'static str {
+        let t = t();
         match self {
-            Self::Sistema => "Claro ou escuro, junto com o sistema",
-            Self::Claro => "Limpo e luminoso",
-            Self::Escuro => "Limpo e confortável à noite",
-            Self::Ps5 => "Azul profundo e controle branco",
-            Self::Xbox => "Carvão com verde",
+            Self::Sistema => t.tema_sistema_nota,
+            Self::Claro => t.tema_claro_nota,
+            Self::Escuro => t.tema_escuro_nota,
+            Self::Ps5 => t.tema_ps5_nota,
+            Self::Xbox => t.tema_xbox_nota,
         }
     }
 

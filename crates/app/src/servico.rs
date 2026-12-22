@@ -32,6 +32,7 @@ use crate::controle_virtual::{
     Painel as PainelVirtual, ParaJogos, Situacao as SituacaoDoVirtual, Virtual, espelho_do_controle,
 };
 use crate::demonstracao;
+use crate::idioma::{com, t};
 use crate::luz::{EfeitoDeLuz, Luz};
 use crate::ponteiro::Ponteiro;
 use crate::sensores::{Inclinacao, Leitura, Movimento};
@@ -624,7 +625,8 @@ impl Trabalho {
                         }
                         Err(e) => {
                             self.publicar(|estado| {
-                                estado.ultimo_erro = Some(format!("demonstração: {e:?}"));
+                                estado.ultimo_erro =
+                                    Some(com(t().erro_demonstracao, &[&format!("{e:?}")]));
                             });
                         }
                     }
@@ -879,7 +881,7 @@ impl Trabalho {
         }
         if self.controle_virtual.is_none() && self.falha_do_virtual != Some(pedido) {
             if controle.transporte() != Transporte::Bluetooth {
-                self.falhar_o_virtual(pedido, "por enquanto, só com o controle pelo Bluetooth");
+                self.falhar_o_virtual(pedido, t().virtual_so_bluetooth);
                 return;
             }
             let espelho = espelho_do_controle(controle);

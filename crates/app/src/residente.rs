@@ -36,6 +36,7 @@ use winit::window::WindowId;
 use crate::bandeja::{Bandeja, Pedido};
 use crate::canal::{self, Escolhido, Ola, ParaAInterface, ParaOResidente};
 use crate::guardados::Guardados;
+use crate::idioma::{com, t};
 use crate::inicio;
 use crate::instancia;
 use crate::servico::{
@@ -382,7 +383,7 @@ pub fn rodar(argumentos: &[String], escuta: Option<TcpListener>) -> Result<(), S
     crate::sistema::preparar_o_laco_do_residente(&mut construtor);
     let laco = construtor
         .build()
-        .map_err(|e| format!("o laço de eventos não começou: {e}"))?;
+        .map_err(|e| com(t().erro_laco_nao_comecou, &[&e]))?;
     let proxy = laco.create_proxy();
 
     let escolhas = Escolhas::novas(ajustes);
@@ -396,7 +397,7 @@ pub fn rodar(argumentos: &[String], escuta: Option<TcpListener>) -> Result<(), S
                 let _ = proxy.send_event(Aviso::Servico(mudanca));
             }
         })
-        .map_err(|e| format!("o serviço do controle não começou: {e}"))?
+        .map_err(|e| com(t().erro_servico, &[&e]))?
     };
     if let Some(comando) = escolhas.ao_comecar() {
         servico.enviar(comando);
@@ -425,7 +426,7 @@ pub fn rodar(argumentos: &[String], escuta: Option<TcpListener>) -> Result<(), S
         saindo_ate: None,
     };
     laco.run_app(&mut residente)
-        .map_err(|e| format!("o laço de eventos parou: {e}"))
+        .map_err(|e| com(t().erro_laco_parou, &[&e]))
 }
 
 impl Residente {
@@ -458,7 +459,7 @@ impl Residente {
         if let Some(bandeja) = &mut self.bandeja {
             let (conectado, mut dica) = situacao_na_bandeja(estado);
             if let Some(aviso) = &self.aviso_da_janela {
-                dica = format!("{dica}\nA janela não abriu: {aviso}");
+                dica = format!("{dica}\n{}", com(t().dica_janela, &[aviso]));
             }
             bandeja.mostrar(conectado, &dica);
         }
@@ -687,18 +688,18 @@ fn abrir_o_processo(
     proxy: &EventLoopProxy<Aviso>,
     vigia: Vigia,
 ) -> Result<(Child, Arc<Envio>), String> {
-    let programa = std::env::current_exe().map_err(|e| format!("caminho do programa: {e}"))?;
+    let programa = std::env::current_exe().map_err(|e| com(t().erro_caminho_do_programa, &[&e]))?;
     let mut filho = Command::new(programa)
         .arg(MODO_INTERFACE)
         .args(argumentos)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("o processo da janela não começou: {e}"))?;
+        .map_err(|e| com(t().erro_janela_processo, &[&e]))?;
     let (Some(entrada), Some(saida)) = (filho.stdin.take(), filho.stdout.take()) else {
         let _ = filho.kill();
         let _ = filho.wait();
-        return Err("o processo da janela começou sem canal".to_owned());
+        return Err(t().erro_janela_sem_canal.to_owned());
     };
     let (fila, a_escrever) = mpsc::sync_channel(FILA_PARA_A_INTERFACE);
     let envio = Arc::new(Envio {
@@ -717,7 +718,7 @@ fn abrir_o_processo(
     if let Err(erro) = threads {
         let _ = filho.kill();
         let _ = filho.wait();
-        return Err(format!("as threads do canal não começaram: {erro}"));
+        return Err(com(t().erro_threads_do_canal, &[&erro]));
     }
     Ok((filho, envio))
 }
@@ -763,22 +764,23 @@ fn ler_da_interface(
 
 /// Se há controle e a dica do ícone da bandeja.
 fn situacao_na_bandeja(estado: &Estado) -> (bool, String) {
+    let t = t();
     match &estado.conexao {
         Conexao::Conectado(aparelho) => {
             let como = if aparelho.imaginario {
-                "demonstração".to_owned()
+                t.dica_demonstracao.to_owned()
             } else {
-                format!("por {}", nome_do_transporte(aparelho.transporte))
+                com(t.dica_por, &[&nome_do_transporte(aparelho.transporte)])
             };
             let bateria = estado
                 .entrada
                 .as_ref()
-                .map(|e| format!(", bateria {}%", e.bateria.percentual.min(100)))
+                .map(|e| com(t.dica_bateria, &[&e.bateria.percentual.min(100)]))
                 .unwrap_or_default();
             (true, format!("DSR\n{} ({como}){bateria}", aparelho.nome))
         }
-        Conexao::Procurando => (false, "DSR\nProcurando o controle".to_owned()),
-        Conexao::SemHid(_) => (false, "DSR\nSem acesso ao controle".to_owned()),
+        Conexao::Procurando => (false, format!("DSR\n{}", t.dica_procurando)),
+        Conexao::SemHid(_) => (false, format!("DSR\n{}", t.dica_sem_acesso)),
     }
 }
 

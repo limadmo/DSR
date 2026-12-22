@@ -8,6 +8,8 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
 
+use crate::idioma::{com, t};
+
 /// Marca de "fechar a janela encerra o aplicativo". Sem ela, fechar deixa o
 /// aplicativo na bandeja, que é o padrão (issue 19).
 const FECHAR_ENCERRA: &str = "fechar-encerra";
@@ -53,21 +55,23 @@ impl Modo {
     pub const TODOS: [Self; 3] = [Self::Automatico, Self::Tv, Self::Mesa];
 
     /// Nome na tela.
-    pub const fn nome(self) -> &'static str {
+    pub fn nome(self) -> &'static str {
+        let t = t();
         match self {
-            Self::Automatico => "Automático",
+            Self::Automatico => t.modo_automatico,
             // Os nomes dizem o tamanho, e não o lugar (dono, 21/12/2026).
-            Self::Tv => "Expandido",
-            Self::Mesa => "Compacto",
+            Self::Tv => t.modo_tv,
+            Self::Mesa => t.modo_mesa,
         }
     }
 
     /// Frase curta sobre o modo.
-    pub const fn descricao(self) -> &'static str {
+    pub fn descricao(self) -> &'static str {
+        let t = t();
         match self {
-            Self::Automatico => "Segue o tamanho da janela",
-            Self::Tv => "Tudo maior, para ler do sofá",
-            Self::Mesa => "Tudo menor, para usar de perto",
+            Self::Automatico => t.modo_automatico_nota,
+            Self::Tv => t.modo_tv_nota,
+            Self::Mesa => t.modo_mesa_nota,
         }
     }
 }
@@ -106,14 +110,15 @@ fn guardar_modo(pasta: &Path, modo: Modo) -> Result<(), String> {
 /// já está feito não é erro.
 fn marcar(pasta: &Path, nome: &str, ligada: bool) -> Result<(), String> {
     let arquivo = pasta.join(nome);
+    let t = t();
     if ligada {
-        fs::create_dir_all(pasta).map_err(|e| format!("não deu para criar a pasta: {e}"))?;
-        fs::write(&arquivo, b"").map_err(|e| format!("não deu para gravar a escolha: {e}"))
+        fs::create_dir_all(pasta).map_err(|e| com(t.erro_criar_pasta, &[&e]))?;
+        fs::write(&arquivo, b"").map_err(|e| com(t.erro_gravar_escolha, &[&e]))
     } else {
         match fs::remove_file(&arquivo) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(format!("não deu para apagar a escolha: {e}")),
+            Err(e) => Err(com(t.erro_apagar_escolha, &[&e])),
         }
     }
 }

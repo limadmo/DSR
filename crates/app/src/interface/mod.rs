@@ -45,6 +45,7 @@ use crate::desenho::{self, Rastros, TeclaDeFace};
 use crate::gatilhos::EscolhaDeGatilho;
 use crate::guardados::{self, Guardados};
 use crate::icones::Icone;
+use crate::idioma::{Idioma, Textos, t};
 use crate::inicio;
 use crate::preferencias::{self, Modo};
 use crate::sensores;
@@ -189,10 +190,10 @@ impl Pagina {
 
     /// A barra da esquerda: os grupos, com o nome (vazio para tela solta) e
     /// as telas, na ordem em que aparecem.
-    const GRUPOS: [(&'static str, &'static [Self]); 4] = [
-        ("", &[Self::Inicio]),
+    const GRUPOS: [(Option<NomeDoGrupo>, &'static [Self]); 4] = [
+        (None, &[Self::Inicio]),
         (
-            "Controle",
+            Some(|t| t.grupo_controle),
             &[
                 Self::Luz,
                 Self::Gatilhos,
@@ -201,9 +202,9 @@ impl Pagina {
                 Self::Controle,
             ],
         ),
-        ("Jogos", &[Self::Jogar]),
+        (Some(|t| t.grupo_jogos), &[Self::Jogar]),
         (
-            "Aplicativo",
+            Some(|t| t.grupo_aplicativo),
             &[Self::Temas, Self::Configuracoes, Self::Sobre],
         ),
     ];
@@ -223,22 +224,40 @@ impl Pagina {
     }
 
     /// O nome da tela: o mesmo no botão que leva a ela e no título dela.
-    const fn nome(self) -> &'static str {
+    fn nome(self) -> &'static str {
+        self.nome_em(t())
+    }
+
+    /// O nome da tela nos textos de um idioma.
+    const fn nome_em(self, t: &Textos) -> &'static str {
         match self {
-            Self::Inicio => "Início",
-            Self::Atalhos => "Menu rápido",
-            Self::Jogar => "Jogos",
-            Self::Controle => "Testar",
-            Self::Luz => "Luz",
-            Self::Gatilhos => "Gatilhos",
-            Self::Touchpad => "Touchpad",
-            Self::Audio => "Som",
-            Self::Temas => "Aparência",
-            Self::Configuracoes => "Sistema",
-            Self::Sobre => "Sobre",
+            Self::Inicio => t.tela_inicio,
+            Self::Atalhos => t.tela_atalhos,
+            Self::Jogar => t.tela_jogar,
+            Self::Controle => t.tela_controle,
+            Self::Luz => t.tela_luz,
+            Self::Gatilhos => t.tela_gatilhos,
+            Self::Touchpad => t.tela_touchpad,
+            Self::Audio => t.tela_audio,
+            Self::Temas => t.tela_temas,
+            Self::Configuracoes => t.tela_configuracoes,
+            Self::Sobre => t.tela_sobre,
         }
     }
+
+    /// A tela com este nome, em qualquer idioma: o argumento `--pagina=`
+    /// aceita o nome como aparece na tela, em inglês ou em português.
+    fn do_nome(nome: &str) -> Option<Self> {
+        Idioma::TODOS.into_iter().find_map(|idioma| {
+            Self::TODAS
+                .into_iter()
+                .find(|p| p.nome_em(idioma.textos()).eq_ignore_ascii_case(nome))
+        })
+    }
 }
+
+/// O nome de um grupo da barra da esquerda, tirado dos textos do idioma.
+type NomeDoGrupo = fn(&Textos) -> &'static str;
 
 /// Um pedido de foco que ainda não foi atendido.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -384,17 +403,15 @@ impl Aplicativo {
         };
         let tema = valor("--tema")
             .and_then(|nome| {
-                Tema::TODOS
-                    .into_iter()
-                    .find(|t| t.nome().eq_ignore_ascii_case(nome))
+                Idioma::TODOS.into_iter().find_map(|idioma| {
+                    Tema::TODOS
+                        .into_iter()
+                        .find(|tema| tema.nome_em(idioma.textos()).eq_ignore_ascii_case(nome))
+                })
             })
             .unwrap_or(guardados.tema);
         let pagina = valor("--pagina")
-            .and_then(|nome| {
-                Pagina::TODAS
-                    .into_iter()
-                    .find(|p| p.nome().eq_ignore_ascii_case(nome))
-            })
+            .and_then(Pagina::do_nome)
             .unwrap_or(Pagina::Inicio);
         tema::aplicar(&cc.egui_ctx, tema);
 
@@ -697,7 +714,7 @@ impl Aplicativo {
         let itens: usize = Pagina::GRUPOS.iter().map(|(_, telas)| telas.len()).sum();
         let nomes = Pagina::GRUPOS
             .iter()
-            .filter(|(nome, telas)| !nome.is_empty() && telas.len() > 1)
+            .filter(|(nome, telas)| nome.is_some() && telas.len() > 1)
             .count();
         let altura = ui.available_height() - 4.0;
         // Com folga, os nomes dos grupos aparecem e os itens têm o passo
@@ -725,7 +742,10 @@ impl Aplicativo {
                 ui.set_clip_rect(ui.clip_rect().expand2(egui::vec2(margem - 2.0, 0.0)));
                 ui.spacing_mut().item_spacing.y = 0.0;
                 for (nome, telas) in Pagina::GRUPOS {
-                    if com_nomes && !nome.is_empty() && telas.len() > 1 {
+                    if com_nomes
+                        && telas.len() > 1
+                        && let Some(nome) = nome.map(|do_idioma| do_idioma(t()))
+                    {
                         let (rect, _) = ui.allocate_exact_size(
                             egui::vec2(ui.available_width(), ALTURA_DO_GRUPO),
                             egui::Sense::hover(),
@@ -996,20 +1016,24 @@ impl Aplicativo {
     /// clicar nelas.
     fn rodape(&mut self, ui: &mut egui::Ui, estado: &Estado) {
         let p = tema::paleta(ui);
+        let t = t();
         let com_controle = estado.entrada.is_some();
         egui::Sides::new().shrink_right().show(
             ui,
             |ui| {
                 ui.spacing_mut().item_spacing.x = 18.0;
-                desenho::lembrete_de_tecla(ui, TeclaDeFace::Xis, "Escolher", false);
-                if desenho::lembrete_de_tecla(ui, TeclaDeFace::Circulo, "Voltar", true).clicked() {
+                desenho::lembrete_de_tecla(ui, TeclaDeFace::Xis, t.tecla_escolher, false);
+                if desenho::lembrete_de_tecla(ui, TeclaDeFace::Circulo, t.tecla_voltar, true)
+                    .clicked()
+                {
                     self.comandos.push(Comando::Voltar);
                 }
-                if desenho::lembrete_de_tecla(ui, TeclaDeFace::Triangulo, "Início", true).clicked()
+                if desenho::lembrete_de_tecla(ui, TeclaDeFace::Triangulo, t.tela_inicio, true)
+                    .clicked()
                 {
                     self.comandos.push(Comando::Inicio);
                 }
-                if desenho::lembrete_de_tecla(ui, TeclaDeFace::Quadrado, "Menu rápido", true)
+                if desenho::lembrete_de_tecla(ui, TeclaDeFace::Quadrado, t.tela_atalhos, true)
                     .clicked()
                 {
                     self.comandos.push(Comando::Atalhos);
@@ -1023,9 +1047,9 @@ impl Aplicativo {
                 }
                 let imaginario = matches!(&estado.conexao, Conexao::Conectado(a) if a.imaginario);
                 let texto = if com_controle && !imaginario {
-                    "Direcional anda pelo foco"
+                    t.pe_com_controle
                 } else {
-                    "Teclado: setas e Enter · Esc volta · Home início · Q atalhos"
+                    t.pe_com_teclado
                 };
                 ui.label(RichText::new(texto).small().color(p.texto_fraco));
             },
@@ -1189,30 +1213,31 @@ fn situacao(ui: &mut egui::Ui, estado: &Estado, demonstracao: bool) {
             ui.label(RichText::new(aparelho.nome).strong());
             desenho::ponto(ui, tema::VERDE, false);
             if aparelho.imaginario || demonstracao {
-                desenho::etiqueta(ui, "Demonstração", Some(tema::AMBAR));
+                desenho::etiqueta(ui, t().demonstracao, Some(tema::AMBAR));
             }
         }
         Conexao::Procurando => {
-            ui.label(RichText::new("Controle desconectado").strong());
+            ui.label(RichText::new(t().controle_desconectado).strong());
             desenho::ponto(ui, tema::AMBAR, true);
             if demonstracao {
-                desenho::etiqueta(ui, "Demonstração", Some(tema::AMBAR));
+                desenho::etiqueta(ui, t().demonstracao, Some(tema::AMBAR));
             }
         }
         Conexao::SemHid(_) => {
-            ui.label(RichText::new("Sistema sem acesso a controles").strong());
+            ui.label(RichText::new(t().sistema_sem_acesso).strong());
             desenho::ponto(ui, tema::VERMELHO, false);
         }
     }
 }
 
-const fn nome_do_estado_da_bateria(estado: EstadoDaBateria) -> &'static str {
+fn nome_do_estado_da_bateria(estado: EstadoDaBateria) -> &'static str {
+    let t = t();
     match estado {
-        EstadoDaBateria::Descarregando => "em uso",
-        EstadoDaBateria::Carregando => "carregando",
-        EstadoDaBateria::Cheia => "cheia",
-        EstadoDaBateria::ForaDaFaixa => "fora da temperatura de carga",
-        EstadoDaBateria::Desconhecido => "estado desconhecido",
+        EstadoDaBateria::Descarregando => t.bateria_em_uso,
+        EstadoDaBateria::Carregando => t.bateria_carregando,
+        EstadoDaBateria::Cheia => t.bateria_cheia,
+        EstadoDaBateria::ForaDaFaixa => t.bateria_fora_da_faixa,
+        EstadoDaBateria::Desconhecido => t.bateria_desconhecida,
     }
 }
 
@@ -1611,13 +1636,19 @@ mod testes {
     #[test]
     fn toda_pagina_abre_pelo_nome() {
         for pagina in Pagina::TODAS {
-            assert_eq!(
-                Pagina::TODAS
-                    .into_iter()
-                    .find(|p| p.nome().eq_ignore_ascii_case(pagina.nome())),
-                Some(pagina)
-            );
+            // Pelo nome em cada idioma: nenhum nome se repete dentro de um
+            // idioma, nem é o de outra tela no outro.
+            for idioma in Idioma::TODOS {
+                assert_eq!(
+                    Pagina::do_nome(pagina.nome_em(idioma.textos())),
+                    Some(pagina),
+                    "{idioma:?}"
+                );
+            }
         }
+        assert_eq!(Pagina::do_nome("luz"), Some(Pagina::Luz));
+        assert_eq!(Pagina::do_nome("LIGHT"), Some(Pagina::Luz));
+        assert_eq!(Pagina::do_nome("outra"), None);
     }
 
     #[test]

@@ -13,6 +13,8 @@ use enigo::{Axis, Button, Coordinate, Direction, Enigo, Mouse as _, Settings};
 
 use ds_nucleo::toque::{Botao, Evento};
 
+use crate::idioma::{com, t};
+
 /// Um "dente" da roda do mouse, na unidade de [`Evento::Rolar`].
 const DENTE_DA_RODA: i32 = 120;
 
@@ -47,7 +49,7 @@ impl Ponteiro {
                 Evento::Mover { dx, dy } => {
                     self.sistema()?
                         .move_mouse(dx, dy, Coordinate::Rel)
-                        .map_err(|e| format!("mover o ponteiro: {e}"))?;
+                        .map_err(|e| com(t().erro_mover, &[&e]))?;
                 }
                 Evento::Rolar {
                     vertical,
@@ -65,7 +67,7 @@ impl Ponteiro {
                     };
                     self.sistema()?
                         .button(botao, direcao)
-                        .map_err(|e| format!("botão do mouse: {e}"))?;
+                        .map_err(|e| com(t().erro_botao, &[&e]))?;
                 }
             }
         }
@@ -85,25 +87,25 @@ impl Ponteiro {
             // No `enigo`, positivo rola para baixo; no núcleo, para cima.
             self.sistema()?
                 .scroll(dentes_verticais.saturating_neg(), Axis::Vertical)
-                .map_err(|e| format!("rolar: {e}"))?;
+                .map_err(|e| com(t().erro_rolar, &[&e]))?;
         }
         if dentes_horizontais != 0 {
             self.sistema()?
                 .scroll(dentes_horizontais, Axis::Horizontal)
-                .map_err(|e| format!("rolar: {e}"))?;
+                .map_err(|e| com(t().erro_rolar, &[&e]))?;
         }
         Ok(())
     }
 
     fn sistema(&mut self) -> Result<&mut Enigo, String> {
         if self.enigo.is_none() {
-            let enigo = Enigo::new(&self.ajustes_da_abertura())
-                .map_err(|e| format!("o sistema não deixou controlar o mouse: {e}"))?;
+            let enigo =
+                Enigo::new(&self.ajustes_da_abertura()).map_err(|e| com(t().erro_mouse, &[&e]))?;
             self.enigo = Some(enigo);
         }
         self.enigo
             .as_mut()
-            .ok_or_else(|| "o ponteiro do sistema não abriu".to_owned())
+            .ok_or_else(|| t().erro_ponteiro.to_owned())
     }
 
     /// Os ajustes de cada tentativa de abrir o ponteiro.

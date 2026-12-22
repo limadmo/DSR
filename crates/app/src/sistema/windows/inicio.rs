@@ -9,6 +9,8 @@ use std::path::PathBuf;
 
 use windows_registry::CURRENT_USER;
 
+use crate::idioma::{com, t};
+
 /// Nome da entrada no sistema.
 const NOME: &str = "DSR";
 /// Nome que o aplicativo teve até a issue 48. Só no Windows ele chegou a ser
@@ -82,16 +84,16 @@ pub fn ligar(lugar: &Lugar, programa: &str) -> Result<(), String> {
     let comando = format!("\"{programa}\"");
     let run = CURRENT_USER
         .create(lugar.run)
-        .map_err(|e| format!("registro (Run): {e}"))?;
+        .map_err(|e| com(t().erro_registro_run, &[&e]))?;
     if run.get_string(lugar.nome).ok().as_deref() != Some(comando.as_str()) {
         run.set_string(lugar.nome, &comando)
-            .map_err(|e| format!("registro (Run): {e}"))?;
+            .map_err(|e| com(t().erro_registro_run, &[&e]))?;
     }
     // Desfaz um "desligado" do Gerenciador de Tarefas, se houver.
     if let Ok(aprovado) = CURRENT_USER.options().read().write().open(lugar.aprovado) {
         let removido = aprovado.remove_value(lugar.nome);
         if removido.is_err() && !nao_existe(&removido) {
-            return removido.map_err(|e| format!("registro (StartupApproved): {e}"));
+            return removido.map_err(|e| com(t().erro_registro_aprovado, &[&e]));
         }
     }
     Ok(())
@@ -105,7 +107,7 @@ pub fn desligar(lugar: &Lugar) -> Result<(), String> {
     if nao_existe(&removido) {
         return Ok(());
     }
-    removido.map_err(|e| format!("registro (Run): {e}"))
+    removido.map_err(|e| com(t().erro_registro_run, &[&e]))
 }
 
 #[cfg(test)]

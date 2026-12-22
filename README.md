@@ -140,7 +140,9 @@ Sem opção nenhuma, ele abre direto na bandeja do sistema. Opções:
 | `--demonstracao` | Usa um controle imaginário; nada do sistema é tocado. |
 | `--sair` | Fecha a cópia que já está aberta. |
 
-Os ajustes ficam em `ajustes.txt`, na pasta de configuração do usuário (`%APPDATA%\DSR` no Windows).
+Os ajustes ficam em `config.ini`, na pasta de configuração do usuário (`%APPDATA%\DSR` no Windows). Quem já tinha o `ajustes.txt` de versões anteriores não perde nada: na primeira vez o aplicativo lê o arquivo antigo, grava o `config.ini` e deixa o antigo onde está.
+
+A interface sai em inglês ou em português. O aplicativo segue o idioma do sistema: em português, de qualquer país, fica em português; nos outros, em inglês. Para testar, a opção `--idioma=en` ou `--idioma=pt` escolhe na mão.
 
 ## Para quem desenvolve
 
