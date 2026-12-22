@@ -763,7 +763,100 @@ pub fn cor_da_carga(percentual: u8) -> Color32 {
     }
 }
 
-/// Cartão de escolha de tema, com uma miniatura das cores.
+/// O aplicativo em miniatura, nas cores de `a`: a barra da esquerda com o
+/// item aberto, um título, um cartão com uma chave ligada e um botão. Quem
+/// olha vê a janela como ela fica com o tema (dono, 21/12/2026, issue 56:
+/// a miniatura de antes, um controle estilizado, não dizia nada).
+fn miniatura_do_aplicativo(pintor: &egui::Painter, m: Rect, a: &Paleta) {
+    // O fundo, em degradê. A malha não tem cantos redondos.
+    let mut malha = egui::Mesh::default();
+    malha.colored_vertex(m.left_top(), a.fundo_topo);
+    malha.colored_vertex(m.right_top(), a.fundo_topo);
+    malha.colored_vertex(m.left_bottom(), a.fundo_base);
+    malha.colored_vertex(m.right_bottom(), a.fundo_base);
+    malha.add_triangle(0, 1, 2);
+    malha.add_triangle(1, 3, 2);
+    pintor.add(malha);
+    let linha = |x: f32, y: f32, largura: f32, altura: f32, cor: Color32| {
+        pintor.rect_filled(
+            Rect::from_min_size(pos2(x, y), vec2(largura, altura)),
+            altura / 2.0,
+            cor,
+        );
+    };
+
+    // A barra da esquerda: três itens, o do meio aberto.
+    let barra = (m.width() * 0.24).clamp(34.0, 60.0);
+    pintor.rect_filled(
+        Rect::from_min_max(m.min, pos2(m.left() + barra, m.bottom())),
+        0,
+        a.lateral,
+    );
+    for (indice, aberto) in [false, true, false].into_iter().enumerate() {
+        let y = m.top() + 10.0 + indice as f32 * 17.0;
+        let item = Rect::from_min_size(pos2(m.left() + 5.0, y), vec2(barra - 10.0, 12.0));
+        if aberto {
+            pintor.rect_filled(item, 4, a.destaque.gamma_multiply(0.22));
+            linha(item.left(), item.top() + 2.0, 2.5, 8.0, a.destaque);
+        }
+        let cor = if aberto { a.texto } else { a.texto_fraco };
+        linha(
+            item.left() + 7.0,
+            item.center().y - 1.5,
+            item.width() - 14.0,
+            3.0,
+            cor.gamma_multiply(if aberto { 0.9 } else { 0.55 }),
+        );
+    }
+
+    // A tela: o título, um cartão com dois textos e a chave, e um botão.
+    let x = m.left() + barra + 10.0;
+    let largura = m.right() - 10.0 - x;
+    linha(x, m.top() + 9.0, largura * 0.34, 4.5, a.texto);
+    let cartao = Rect::from_min_size(pos2(x, m.top() + 20.0), vec2(largura, 26.0));
+    pintor.rect_filled(cartao, 5, a.cartao);
+    pintor.rect_stroke(cartao, 5, Stroke::new(1.0, a.borda), StrokeKind::Inside);
+    linha(
+        cartao.left() + 7.0,
+        cartao.top() + 8.0,
+        largura * 0.4,
+        3.0,
+        a.texto,
+    );
+    linha(
+        cartao.left() + 7.0,
+        cartao.top() + 15.5,
+        largura * 0.28,
+        3.0,
+        a.texto_fraco,
+    );
+    let chave = Rect::from_min_size(
+        pos2(cartao.right() - 27.0, cartao.center().y - 5.5),
+        vec2(20.0, 11.0),
+    );
+    pintor.rect_filled(chave, 5.5, a.destaque);
+    pintor.circle_filled(
+        pos2(chave.right() - 5.5, chave.center().y),
+        3.5,
+        Color32::WHITE,
+    );
+    let botao = Rect::from_min_size(pos2(x, m.top() + 51.0), vec2(largura * 0.3, 10.0));
+    pintor.rect_filled(botao, 5, a.destaque);
+    linha(
+        botao.left() + 6.0,
+        botao.center().y - 1.25,
+        botao.width() - 12.0,
+        2.5,
+        a.sobre_destaque,
+    );
+    let outro = Rect::from_min_size(
+        pos2(botao.right() + 6.0, botao.top()),
+        vec2(largura * 0.22, 10.0),
+    );
+    pintor.rect_filled(outro, 5, a.tecla);
+}
+
+/// Cartão de escolha de tema, com uma miniatura do aplicativo nas cores dele.
 pub fn cartao_de_tema(ui: &mut Ui, tema_do_cartao: Tema, selecionado: bool) -> Response {
     let atual = tema::paleta(ui);
     let amostra = tema_do_cartao.paleta(ui.ctx().system_theme() == Some(egui::Theme::Dark));
@@ -791,29 +884,18 @@ pub fn cartao_de_tema(ui: &mut Ui, tema_do_cartao: Tema, selecionado: bool) -> R
         rect.min + vec2(10.0, 10.0),
         pos2(rect.right() - 10.0, rect.top() + 78.0),
     );
-    let mut malha = egui::Mesh::default();
-    malha.colored_vertex(miniatura.left_top(), amostra.fundo_topo);
-    malha.colored_vertex(miniatura.right_top(), amostra.fundo_topo);
-    malha.colored_vertex(miniatura.left_bottom(), amostra.fundo_base);
-    malha.colored_vertex(miniatura.right_bottom(), amostra.fundo_base);
-    malha.add_triangle(0, 1, 2);
-    malha.add_triangle(1, 3, 2);
-    // A malha não tem cantos redondos; a miniatura fica com cantos retos.
-    pintor.add(malha);
-    let lateral = Rect::from_min_max(
-        miniatura.min,
-        pos2(miniatura.left() + 26.0, miniatura.bottom()),
-    );
-    pintor.rect_filled(lateral, 0, amostra.lateral);
-    let controle = Rect::from_center_size(miniatura.center() + vec2(14.0, 0.0), vec2(70.0, 34.0));
-    pintor.rect_filled(controle, 14, amostra.corpo);
-    pintor.rect_filled(
-        Rect::from_center_size(controle.center(), vec2(30.0, 30.0)),
-        8,
-        amostra.miolo,
-    );
-    tema::brilho(pintor, controle.center(), 16.0, amostra.destaque, 0.7);
-    pintor.circle_filled(controle.center(), 4.0, amostra.destaque);
+    if tema_do_cartao == Tema::Sistema {
+        // Metade clara, metade escura: é o que "seguir o sistema" quer dizer.
+        miniatura_do_aplicativo(pintor, miniatura, &tema_do_cartao.paleta(false));
+        let escura = Rect::from_min_max(pos2(miniatura.center().x, miniatura.top()), miniatura.max);
+        miniatura_do_aplicativo(
+            &pintor.with_clip_rect(escura),
+            miniatura,
+            &tema_do_cartao.paleta(true),
+        );
+    } else {
+        miniatura_do_aplicativo(pintor, miniatura, &amostra);
+    }
     // Nome e descrição cabem na largura do cartão; o que sobrar vira "…".
     let largura_do_texto = rect.width() - 28.0;
     let mut cortado = false;
