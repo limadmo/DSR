@@ -4,6 +4,7 @@ description = "Controles USB virtuais servidos por USB/IP: o Xbox 360 com fio e 
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [dependencies]
 ds-nucleo = { path = "../nucleo" }

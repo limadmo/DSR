@@ -4,6 +4,7 @@ description = "Programa de teste, só de desenvolvimento: lê um DualSense real 
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [dependencies]
 # Áudio do sistema, para o dispositivo de som que o controle vira por USB.

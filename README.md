@@ -203,4 +203,6 @@ Os controles virtuais usam bytes de descritores e de respostas do [DSZ](https://
 
 ## Licença
 
-Ainda não definida (#28). PlayStation, PS5 e DualSense são marcas da Sony Interactive Entertainment; Xbox é marca da Microsoft. Este projeto não tem ligação com nenhuma das duas.
+MIT: o texto está no arquivo [LICENSE](LICENSE). Ela não dá direito de usar o nome DSR como marca de outro produto. A fonte Geist, em `docs/layout`, segue a licença dela, que está ao lado do arquivo.
+
+PlayStation, PS5 e DualSense são marcas da Sony Interactive Entertainment; Xbox é marca da Microsoft. Este projeto não tem ligação com nenhuma das duas.
