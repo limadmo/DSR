@@ -491,6 +491,10 @@ impl Residente {
         match abrir_o_processo(numero, &self.para_a_interface, &self.proxy, vigia) {
             Ok((filho, envio)) => {
                 envio.enviar_ola(ola);
+                // A janela abre à vista, e a interface só avisa quando isso
+                // muda. Sem marcar aqui, as teclas do controle nunca a
+                // acordavam: numa tela parada os botões não respondiam.
+                self.a_vista.store(true, Ordering::Relaxed);
                 self.janela = Some(Janela {
                     numero,
                     filho,

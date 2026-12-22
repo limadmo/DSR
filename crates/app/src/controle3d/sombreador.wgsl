@@ -122,10 +122,13 @@ fn furos(xz: vec2<f32>) -> f32 {
 
 @fragment
 fn fs_corpo(s: Saida) -> @location(0) vec4<f32> {
-    let uv = (s.mundo.xz - quadro.campo.xy) * quadro.campo.zw;
+    // O desenho do corpo (miolo, touchpad, furos) vai colado na peça: usa a
+    // posição dela antes de inclinar. Com a do mundo, o miolo escorregava
+    // por cima da casca quando o controle girava.
+    let uv = (s.local.xz - quadro.campo.xy) * quadro.campo.zw;
     let f = textureSample(t_campo, s_campo, uv);
     // Tamanho de um pixel, em milímetros, para as bordas sem serrilhado.
-    let aa = max(length(fwidth(s.mundo.xz)), 0.02);
+    let aa = max(length(fwidth(s.local.xz)), 0.02);
     let aa_altura = max(fwidth(s.extras.y), 0.02);
 
     let n = normalize(s.normal);
@@ -153,7 +156,7 @@ fn fs_corpo(s: Saida) -> @location(0) vec4<f32> {
     base *= 1.0 - 0.6 * sulco;
 
     // Furos do alto-falante.
-    let furo = 1.0 - smoothstep(-aa, aa, furos(s.mundo.xz));
+    let furo = 1.0 - smoothstep(-aa, aa, furos(s.local.xz));
     base *= 1.0 - 0.8 * furo * em_cima;
 
     var emissao = vec3<f32>(0.0);
@@ -170,7 +173,7 @@ fn fs_corpo(s: Saida) -> @location(0) vec4<f32> {
     let leds = u32(quadro.extra.x + 0.5);
     for (var i = 0u; i < 5u; i++) {
         let centro = vec2<f32>((f32(i) - 2.0) * PASSO_DOS_LEDS, Z_DOS_LEDS);
-        let d = length(s.mundo.xz - centro) - 0.5;
+        let d = length(s.local.xz - centro) - 0.5;
         let dentro = (1.0 - smoothstep(-aa, aa, d)) * em_cima;
         if (((leds >> i) & 1u) == 1u) {
             emissao += vec3<f32>(1.6) * dentro + vec3<f32>(0.35) * exp(-max(d, 0.0) * 1.5) * em_cima;
@@ -185,7 +188,7 @@ fn fs_corpo(s: Saida) -> @location(0) vec4<f32> {
         if (i == 1) {
             dedo = quadro.dedo_2;
         }
-        let d = length(s.mundo.xz - dedo.xy);
+        let d = length(s.local.xz - dedo.xy);
         let ponto = exp(-d * d / 7.0) * 1.3 + (1.0 - smoothstep(2.2, 2.2 + aa, abs(d - 3.2))) * 0.5;
         emissao += quadro.destaque.rgb * ponto * dedo.z * no_touchpad * de_cima;
     }

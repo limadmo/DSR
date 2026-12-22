@@ -8,7 +8,7 @@ use ds_nucleo::Transporte;
 use ds_nucleo::saida::{Cor, SaidaDeAudio};
 use ds_nucleo::toque::{SENSIBILIDADE_MAXIMA, SENSIBILIDADE_MINIMA};
 
-use super::{Aplicativo, Pagina, QUADRO_DA_ANIMACAO, nome_do_estado_da_bateria};
+use super::{Aplicativo, QUADRO_DA_ANIMACAO, nome_do_estado_da_bateria};
 use crate::canal::ParaOResidente;
 use crate::controle_virtual::{self, ParaJogos, Situacao as SituacaoDoVirtual};
 use crate::desenho::{self, Cena, cartao, etiqueta, nota};
@@ -17,7 +17,7 @@ use crate::gatilhos::TipoDeEfeito;
 use crate::icones::Icone;
 use crate::inicio;
 use crate::luz::EfeitoDeLuz;
-use crate::preferencias;
+use crate::preferencias::{self, Modo};
 use crate::sensores::Leitura;
 use crate::servico::{Conexao, Desejado, Estado, SituacaoDoSom, nome_do_transporte};
 use crate::som_do_pc::{self, VOLUME_MAXIMO};
@@ -128,7 +128,172 @@ fn amostra_de_cor(ui: &mut Ui, cor: Color32, escolhida: bool) -> Response {
     resposta.on_hover_cursor(CursorIcon::PointingHand)
 }
 
+/// O que se pede da janela pelo Menu rápido.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PedidoDaJanela {
+    /// Entrar na tela cheia (`true`) ou sair dela.
+    TelaCheia(bool),
+    /// Fechar a janela; o residente segue.
+    Fechar,
+    /// Encerrar o aplicativo inteiro.
+    Encerrar,
+}
+
 impl Aplicativo {
+    /// A central do controle: por onde se começa, com "Usar o PC" em foco.
+    pub(super) fn pagina_inicio(&mut self, ui: &mut Ui, estado: &Estado) {
+        desenho::cabecalho(ui, "Início", "");
+        conectado(ui, estado);
+        if let Some(aviso) = &self.aviso_da_bandeja {
+            ui.colored_label(
+                tema::AMBAR,
+                format!("Sem ícone na bandeja ({aviso}). Fechar a janela encerra o aplicativo."),
+            );
+        }
+
+        self.mapa_do_controle(ui, estado);
+        ui.add_space(desenho::VAO_ENTRE_CARTOES);
+        let cor_da_luz = self.cor_da_luz(ui, estado);
+        self.resumo(ui, estado, cor_da_luz);
+        ui.add_space(desenho::VAO_ENTRE_CARTOES);
+        let para_jogos = match self.desejado.para_jogos {
+            ParaJogos::Nenhum => "Os jogos veem o controle real.".to_owned(),
+            outro => format!("Os jogos veem: {}.", outro.nome()),
+        };
+        nota(ui, &para_jogos);
+    }
+
+    /// O controle, parado, mostrando o que está apertado.
+    fn mapa_do_controle(&mut self, ui: &mut Ui, estado: &Estado) {
+        let cor_da_luz = self.cor_da_luz(ui, estado);
+        // No Início o controle é o desenho plano, parado: mostra as teclas
+        // apertadas, os toques e o curso de L2 e R2 em barra. O modelo em
+        // três dimensões, que gira atrás das teclas, fica em Testar controle.
+        desenho::controle(
+            ui,
+            &Cena {
+                entrada: estado.entrada.as_ref(),
+                rastros: &self.rastros,
+                cor_da_luz,
+                leds_de_jogador: self.desejado.leds_de_jogador,
+                led_do_mudo: self.desejado.microfone_no_mudo,
+                botao_xbox: false,
+                inclinacao: [0.0; 2],
+                tremor: 0.0,
+                lado_do_tremor: 0.0,
+                largura_maxima: 520.0,
+                // Aqui as teclas navegam: o controle não gira atrás delas.
+                seguir_teclas: false,
+            },
+        );
+    }
+
+    /// O menu rápido: o que se quer mudar sem procurar, e a saída para quem
+    /// ficou sem mouse. Abre com □ de qualquer tela e fecha com □ ou ○.
+    pub(super) fn pagina_atalhos(&mut self, ui: &mut Ui, estado: &Estado) {
+        desenho::cabecalho(
+            ui,
+            "Menu rápido",
+            "Abre com □ de qualquer tela. ○ ou □ de novo voltam para onde você estava.",
+        );
+        let mut mudou = false;
+        cartao(ui, "", |ui| {
+            mudou |= desenho::linha_com_chave(
+                ui,
+                "Touchpad como mouse",
+                "Se o ponteiro sumiu, ligue aqui: esta chave se alcança só com o controle.",
+                &mut self.mouse_ligado,
+            );
+            if let Some(aviso) = &estado.aviso_do_mouse {
+                ui.colored_label(tema::AMBAR, aviso);
+            }
+            ui.add_space(6.0);
+            let mut microfone = !self.desejado.microfone_no_mudo;
+            if desenho::linha_com_chave(
+                ui,
+                "Microfone ligado",
+                "O botão de mudo do controle faz o mesmo.",
+                &mut microfone,
+            ) {
+                self.desejado.microfone_no_mudo = !microfone;
+                mudou = true;
+            }
+        });
+        if mudou {
+            self.aplicar();
+        }
+        ui.add_space(desenho::VAO_ENTRE_CARTOES);
+        if desenho::botao_grande(ui, None, "Voltar à tela anterior", "", true, 56.0).clicked() {
+            self.voltar(ui.ctx());
+            return;
+        }
+        ui.add_space(desenho::VAO_ENTRE_CARTOES);
+        let janela = self.janela_pelo_controle(ui);
+        if let Some(pedido) = janela {
+            self.atender_a_janela(ui.ctx(), pedido);
+        }
+    }
+
+    /// A janela, só com o controle: em tela cheia os botões de fechar e
+    /// minimizar do sistema somem, e sem ponteiro não havia como sair.
+    fn janela_pelo_controle(&self, ui: &mut Ui) -> Option<PedidoDaJanela> {
+        let p = tema::paleta(ui);
+        ui.label(RichText::new("Janela").strong().size(17.0).color(p.texto));
+        let cheia = ui.input(|i| i.viewport().fullscreen.unwrap_or(false));
+        let mut pedido = None;
+        desenho::colunas_ou_empilhadas(ui, 3, 220.0, |coluna, indice| {
+            let (este, titulo, detalhe) = match indice {
+                0 if cheia => (
+                    PedidoDaJanela::TelaCheia(false),
+                    "Sair da tela cheia",
+                    "Volta a ser uma janela",
+                ),
+                0 => (
+                    PedidoDaJanela::TelaCheia(true),
+                    "Tela cheia",
+                    "A janela toma a tela toda",
+                ),
+                1 => (
+                    PedidoDaJanela::Fechar,
+                    "Fechar a janela",
+                    "O DSR segue cuidando do controle",
+                ),
+                _ if self.encerrar_pedido => (
+                    PedidoDaJanela::Encerrar,
+                    "Encerrar mesmo?",
+                    "Escolha de novo para confirmar",
+                ),
+                _ => (
+                    PedidoDaJanela::Encerrar,
+                    "Encerrar o DSR",
+                    "Fecha tudo, e o controle fica sem o DSR",
+                ),
+            };
+            if desenho::botao_grande(coluna, None, titulo, detalhe, false, 76.0).clicked() {
+                pedido = Some(este);
+            }
+        });
+        pedido
+    }
+
+    /// Faz o que foi pedido em [`Self::janela_pelo_controle`]. Encerrar pede
+    /// uma segunda escolha, para um aperto sem querer não fechar tudo.
+    fn atender_a_janela(&mut self, ctx: &egui::Context, pedido: PedidoDaJanela) {
+        let confirmado = std::mem::take(&mut self.encerrar_pedido);
+        match pedido {
+            PedidoDaJanela::TelaCheia(cheia) => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(cheia));
+            }
+            PedidoDaJanela::Fechar => self.fechar_a_janela(ctx, false),
+            PedidoDaJanela::Encerrar if confirmado => self.fechar_a_janela(ctx, true),
+            PedidoDaJanela::Encerrar => {
+                self.encerrar_pedido = true;
+                self.avisar(ctx, "Escolha Encerrar de novo para confirmar");
+            }
+        }
+        ctx.request_repaint();
+    }
+
     pub(super) fn pagina_controle(&mut self, ui: &mut Ui, estado: &Estado) {
         // O aparelho fica na linha do título, à direita. A bateria fica no
         // resumo, embaixo.
@@ -138,8 +303,8 @@ impl Aplicativo {
         };
         desenho::cabecalho_com_lado(
             ui,
-            "Controle",
-            "Aperte as teclas: o controle gira até elas. Arraste para girar à mão.",
+            "Testar",
+            "Aperte as teclas: o controle gira até elas. Aqui ○, △ e □ também navegam.",
             |ui| {
                 let Some(aparelho) = aparelho else {
                     return;
@@ -232,7 +397,8 @@ impl Aplicativo {
         self.resumo(ui, estado, cor_da_luz);
     }
 
-    /// Faixa de cartões com o que está valendo agora. Um clique leva à aba.
+    /// Faixa de cartões com o que está valendo agora. Só mostra: cada ajuste
+    /// se muda na tela dele.
     fn resumo(&mut self, ui: &mut Ui, estado: &Estado, cor_da_luz: Color32) {
         let p = tema::paleta(ui);
         let luz = self.desejado.luz;
@@ -244,67 +410,42 @@ impl Aplicativo {
             .map(|entrada| (entrada.bateria.percentual.min(100), entrada.bateria.estado));
         let valor = |texto: &str| RichText::new(texto).size(16.0).strong().color(p.texto);
         let detalhe = |texto: &str| RichText::new(texto).small().color(p.texto_fraco);
-        let mut ir_para = None;
         desenho::faixa_de_resumo(ui, 4, |ui, indice, largura| match indice {
             0 => {
-                let resposta =
-                    desenho::cartao_de_resumo(ui, largura, Icone::Luz, "Luz", true, |ui| {
-                        ui.horizontal(|ui| {
-                            desenho::bolinha(ui, cor_da_luz);
-                            ui.label(valor(luz.efeito.nome()));
-                        });
-                        ui.label(detalhe(&format!("brilho {}%", luz.brilho)));
+                desenho::cartao_de_resumo(ui, largura, Icone::Luz, "Luz", false, |ui| {
+                    ui.horizontal(|ui| {
+                        desenho::bolinha(ui, cor_da_luz);
+                        ui.label(valor(luz.efeito.nome()));
                     });
-                if resposta.clicked() {
-                    ir_para = Some(Pagina::Luz);
-                }
+                    ui.label(detalhe(&format!("brilho {}%", luz.brilho)));
+                });
             }
             1 => {
-                let resposta = desenho::cartao_de_resumo(
-                    ui,
-                    largura,
-                    Icone::Gatilhos,
-                    "Gatilhos",
-                    true,
-                    |ui| {
-                        for (nome, escolha) in [("L2", gatilhos[0]), ("R2", gatilhos[1])] {
-                            ui.horizontal(|ui| {
-                                ui.label(detalhe(nome));
-                                ui.label(valor(escolha.tipo.nome()).size(14.5));
-                            });
-                        }
-                    },
-                );
-                if resposta.clicked() {
-                    ir_para = Some(Pagina::Gatilhos);
-                }
+                desenho::cartao_de_resumo(ui, largura, Icone::Gatilhos, "Gatilhos", false, |ui| {
+                    for (nome, escolha) in [("L2", gatilhos[0]), ("R2", gatilhos[1])] {
+                        ui.horizontal(|ui| {
+                            ui.label(detalhe(nome));
+                            ui.label(valor(escolha.tipo.nome()).size(14.5));
+                        });
+                    }
+                });
             }
             2 => {
-                let resposta = desenho::cartao_de_resumo(
-                    ui,
-                    largura,
-                    Icone::Touchpad,
-                    "Touchpad",
-                    true,
-                    |ui| {
-                        ui.horizontal(|ui| {
-                            desenho::bolinha(ui, if mouse { tema::VERDE } else { p.borda });
-                            ui.label(valor(if mouse {
-                                "Mouse ligado"
-                            } else {
-                                "Mouse desligado"
-                            }));
-                        });
-                        ui.label(detalhe(if mouse {
-                            "um dedo move o ponteiro"
+                desenho::cartao_de_resumo(ui, largura, Icone::Touchpad, "Mouse", false, |ui| {
+                    ui.horizontal(|ui| {
+                        desenho::bolinha(ui, if mouse { tema::VERDE } else { p.borda });
+                        ui.label(valor(if mouse {
+                            "Mouse ligado"
                         } else {
-                            "ligue na aba Touchpad"
+                            "Mouse desligado"
                         }));
-                    },
-                );
-                if resposta.clicked() {
-                    ir_para = Some(Pagina::Touchpad);
-                }
+                    });
+                    ui.label(detalhe(if mouse {
+                        "um dedo move o ponteiro"
+                    } else {
+                        "ligue na tela Mouse"
+                    }));
+                });
             }
             _ => {
                 // A bateria não tem aba: o cartão só mostra.
@@ -327,9 +468,6 @@ impl Aplicativo {
                 });
             }
         });
-        if let Some(pagina) = ir_para {
-            self.pagina = pagina;
-        }
     }
 
     pub(super) fn pagina_luz(&mut self, ui: &mut Ui, estado: &Estado) {
@@ -579,11 +717,14 @@ impl Aplicativo {
     pub(super) fn pagina_touchpad(&mut self, ui: &mut Ui, estado: &Estado) {
         desenho::cabecalho(
             ui,
-            "Touchpad",
+            "Mouse",
             "Use o touchpad do controle como mouse do computador.",
         );
         let mut mudou = false;
         let imaginario = matches!(&estado.conexao, Conexao::Conectado(a) if a.imaginario);
+        // Sem controle, o aviso diz o que falta. Os ajustes seguem à mão: valem
+        // quando o controle voltar.
+        conectado(ui, estado);
 
         cartao(ui, "", |ui| {
             mudou |= desenho::linha_com_chave(
@@ -609,6 +750,17 @@ impl Aplicativo {
             desenho::touchpad(ui, &self.rastros, clicado, 560.0);
             if estado.entrada.is_none() {
                 nota(ui, "Sem controle conectado.");
+            } else if imaginario {
+                nota(
+                    ui,
+                    "Demonstração: os dedos são de mentira. O teste fica dentro desta página.",
+                );
+            } else {
+                nota(
+                    ui,
+                    "Deslize e toque no touchpad para testar. Com a chave desligada, o \
+                     ponteiro do sistema não se mexe.",
+                );
             }
         });
         ui.add_space(12.0);
@@ -671,7 +823,7 @@ impl Aplicativo {
         let zerando = movimento.is_some_and(|m| m.zerando);
         desenho::cabecalho_com_lado(
             ui,
-            "Sensores",
+            "Movimento",
             "Giroscópio e acelerômetro ao vivo. Gire e incline o controle.",
             |ui| {
                 let rotulo = if zerando { "Zerando…" } else { "Zerar" };
@@ -788,7 +940,7 @@ impl Aplicativo {
     }
 
     pub(super) fn pagina_audio(&mut self, ui: &mut Ui, estado: &Estado) {
-        desenho::cabecalho(ui, "Áudio", "Microfone, fone e alto-falante do controle.");
+        desenho::cabecalho(ui, "Som", "Microfone, fone e alto-falante do controle.");
         if !conectado(ui, estado) {
             return;
         }
@@ -994,14 +1146,64 @@ impl Aplicativo {
         mudou
     }
 
+    /// Aparência: de que distância a janela é usada, e as cores.
     pub(super) fn pagina_temas(&mut self, ui: &mut Ui) {
         desenho::cabecalho(
             ui,
-            "Temas",
-            "Escolha o visual. \"Seguir o sistema\" troca sozinho entre claro e escuro.",
+            "Aparência",
+            "Como você usa o DSR, e as cores do aplicativo.",
         );
-        for linha in Tema::TODOS.chunks(3) {
-            ui.columns(3, |colunas| {
+        let mut escolhido = None;
+        desenho::colunas_ou_empilhadas(ui, 3, 200.0, |coluna, indice| {
+            let Some(modo) = Modo::TODOS.get(indice).copied() else {
+                return;
+            };
+            let resposta = desenho::botao_grande(
+                coluna,
+                None,
+                modo.nome(),
+                modo.descricao(),
+                self.modo == modo,
+                76.0,
+            );
+            if resposta.clicked() {
+                escolhido = Some(modo);
+            }
+        });
+        if let Some(modo) = escolhido.filter(|modo| *modo != self.modo) {
+            self.modo = modo;
+
+            // Na demonstração a escolha vale só até fechar.
+            self.aviso_do_modo = if self.demonstracao {
+                None
+            } else {
+                preferencias::escolher_modo(modo).err()
+            };
+            ui.ctx().request_repaint();
+        }
+        if let Some(aviso) = &self.aviso_do_modo {
+            ui.colored_label(tema::AMBAR, format!("Não deu para guardar: {aviso}"));
+        }
+        nota(
+            ui,
+            "O modo muda o tamanho de tudo. As cores abaixo são só do aplicativo: a luz do \
+             controle se escolhe em Luz.",
+        );
+        ui.add_space(desenho::VAO_ENTRE_CARTOES);
+        let p = tema::paleta(ui);
+        ui.label(
+            RichText::new("Cores do aplicativo")
+                .strong()
+                .size(17.0)
+                .color(p.texto),
+        );
+        nota(
+            ui,
+            "\"Seguir o sistema\" troca sozinho entre claro e escuro.",
+        );
+        let por_linha = if ui.available_width() >= 620.0 { 3 } else { 2 };
+        for linha in Tema::TODOS.chunks(por_linha) {
+            ui.columns(por_linha, |colunas| {
                 for (coluna, tema_da_linha) in colunas.iter_mut().zip(linha) {
                     if desenho::cartao_de_tema(coluna, *tema_da_linha, self.tema == *tema_da_linha)
                         .clicked()
@@ -1015,12 +1217,153 @@ impl Aplicativo {
         }
     }
 
-    pub(super) fn pagina_configuracoes(&mut self, ui: &mut Ui, estado: &Estado) {
+    /// Jogar: o que o jogo reconhece, por onde o controle chega até ele e
+    /// como desfazer. Nenhum driver liga sozinho: o padrão é o controle real.
+    pub(super) fn pagina_jogar(&mut self, ui: &mut Ui, estado: &Estado) {
         desenho::cabecalho(
             ui,
-            "Configurações",
-            "Como o aplicativo convive com o sistema.",
+            "Jogos",
+            "O que o jogo deve reconhecer? O controle de verdade continua ligado ao computador.",
         );
+        conectado(ui, estado);
+        let antes = self.desejado.para_jogos;
+        desenho::colunas_ou_empilhadas(ui, 2, MENOR_COLUNA, |coluna, indice| {
+            if indice == 0 {
+                coluna.spacing_mut().item_spacing.y = desenho::VAO_ENTRE_CARTOES;
+                for tipo in ParaJogos::TODOS {
+                    let (titulo, detalhe) = match tipo {
+                        ParaJogos::Nenhum => (
+                            "Controle real",
+                            "Para o jogo que já reconhece o DualSense. Nada é instalado nem \
+                             escondido.",
+                        ),
+                        ParaJogos::Xbox360 => (
+                            "Controle de Xbox",
+                            "Para o jogo que só entende controle de Xbox. A vibração do jogo \
+                             chega ao DualSense.",
+                        ),
+                        ParaJogos::DualSense => (
+                            "DualSense de cabo",
+                            "Para o jogo que conhece o DualSense: luz, gatilhos e vibração.",
+                        ),
+                    };
+                    let resposta =
+                        desenho::botao_grande(coluna, None, titulo, detalhe, antes == tipo, 80.0);
+                    if antes == tipo {
+                        self.foco_inicial(&resposta);
+                    }
+                    if resposta.clicked() {
+                        self.desejado.para_jogos = tipo;
+                    }
+                }
+            } else {
+                self.caminho_do_sinal(coluna, estado);
+            }
+        });
+        if self.desejado.para_jogos != antes {
+            self.aplicar();
+        }
+    }
+
+    /// O caminho do controle até o jogo, passo a passo, com o que falta e
+    /// como desfazer.
+    fn caminho_do_sinal(&self, ui: &mut Ui, estado: &Estado) {
+        let p = tema::paleta(ui);
+        let escolha = self.desejado.para_jogos;
+        let passo = |ui: &mut Ui, numero: &str, titulo: &str, detalhe: &str| {
+            ui.horizontal_top(|ui| {
+                ui.label(RichText::new(numero).strong().color(p.destaque));
+                ui.vertical(|ui| {
+                    ui.label(RichText::new(titulo).strong().color(p.texto));
+                    if !detalhe.is_empty() {
+                        nota(ui, detalhe);
+                    }
+                });
+            });
+        };
+        cartao(ui, "Caminho do sinal", |ui| {
+            let fisico = match &estado.conexao {
+                Conexao::Conectado(aparelho) if aparelho.imaginario => {
+                    "Controle de mentira (demonstração)".to_owned()
+                }
+                Conexao::Conectado(aparelho) => {
+                    format!("Ligado por {}", nome_do_transporte(aparelho.transporte))
+                }
+                Conexao::Procurando => "Desconectado: o DSR está procurando".to_owned(),
+                Conexao::SemHid(_) => "O sistema não deixou falar com controles".to_owned(),
+            };
+            passo(ui, "1", "DualSense de verdade", &fisico);
+            if escolha == ParaJogos::Nenhum {
+                passo(
+                    ui,
+                    "2",
+                    "Ligação direta",
+                    "O DSR não fica no meio do caminho.",
+                );
+            } else {
+                passo(
+                    ui,
+                    "2",
+                    "DSR · ponte para um controle virtual",
+                    "Pelo usbip-win2. O HidHide esconde o controle de verdade dos jogos.",
+                );
+                let situacao = &estado.controle_para_jogos;
+                let cor = match situacao {
+                    SituacaoDoVirtual::Falhou(_) => Some(tema::AMBAR),
+                    SituacaoDoVirtual::Ligado(_) => Some(tema::VERDE),
+                    _ => None,
+                };
+                etiqueta(ui, &situacao.to_string(), cor);
+            }
+            let visto = match escolha {
+                ParaJogos::Nenhum => "O DualSense como o sistema o mostra",
+                ParaJogos::Xbox360 => "Um controle de Xbox 360 com fio",
+                ParaJogos::DualSense => "Um DualSense de cabo",
+            };
+            passo(ui, "3", "O jogo vê", visto);
+            ui.add_space(6.0);
+            match escolha {
+                ParaJogos::Nenhum => nota(
+                    ui,
+                    "Muitos jogos só entendem controle de Xbox: se o jogo não reagir, escolha \
+                     Controle de Xbox.",
+                ),
+                ParaJogos::Xbox360 => {
+                    nota(ui, "O botão PS vira o botão Xbox, também para a Game Bar.")
+                }
+                ParaJogos::DualSense => nota(
+                    ui,
+                    "O som e a háptica que os jogos mandam ainda não chegam ao controle.",
+                ),
+            }
+            if let Err(falta) = controle_virtual::ferramentas_instaladas() {
+                ui.colored_label(
+                    tema::AMBAR,
+                    format!(
+                        "O controle virtual precisa do usbip-win2 e do HidHide instalados, \
+                         drivers de outros projetos, já assinados. Agora: {falta}. O DSR não \
+                         instala nenhum dos dois."
+                    ),
+                );
+            }
+            nota(
+                ui,
+                "Experimental, só pelo Bluetooth. O usbip-win2 já deu tela azul em algumas \
+                 máquinas.",
+            );
+            if escolha != ParaJogos::Nenhum {
+                nota(
+                    ui,
+                    "Para desfazer, escolha Controle real: o virtual some e o controle de \
+                     verdade volta a aparecer para os jogos. Se aparecerem dois controles no \
+                     jogo, faça isso e escolha de novo.",
+                );
+            }
+        });
+    }
+
+    pub(super) fn pagina_configuracoes(&mut self, ui: &mut Ui) {
+        desenho::cabecalho(ui, "Sistema", "Como o aplicativo convive com o sistema.");
         cartao(ui, "", |ui| {
             if desenho::linha_com_chave(
                 ui,
@@ -1042,58 +1385,6 @@ impl Aplicativo {
             }
         });
         ui.add_space(12.0);
-        cartao(ui, "Controle para os jogos", |ui| {
-            let antes = self.desejado.para_jogos;
-            ui.horizontal_wrapped(|ui| {
-                for tipo in ParaJogos::TODOS {
-                    ui.selectable_value(&mut self.desejado.para_jogos, tipo, tipo.nome());
-                }
-            });
-            if self.desejado.para_jogos != antes {
-                self.aplicar();
-            }
-            ui.add_space(6.0);
-            let situacao = &estado.controle_para_jogos;
-            let cor = match situacao {
-                SituacaoDoVirtual::Falhou(_) => Some(tema::AMBAR),
-                SituacaoDoVirtual::Ligado(_) => Some(tema::VERDE),
-                _ => None,
-            };
-            etiqueta(ui, &situacao.to_string(), cor);
-            ui.add_space(6.0);
-            match self.desejado.para_jogos {
-                ParaJogos::Nenhum => nota(
-                    ui,
-                    "Os jogos veem o DualSense como o Windows o mostra: muitos só entendem \
-                     controle de Xbox.",
-                ),
-                ParaJogos::Xbox360 => nota(
-                    ui,
-                    "Os jogos veem um controle de Xbox 360 com fio, e a vibração deles chega ao \
-                     DualSense. O botão PS vira o botão Xbox, também para a Game Bar.",
-                ),
-                ParaJogos::DualSense => nota(
-                    ui,
-                    "Os jogos veem um DualSense de cabo, com luz, gatilhos e vibração. O som e a \
-                     háptica que os jogos mandam ainda não chegam ao controle.",
-                ),
-            }
-            if let Err(falta) = controle_virtual::ferramentas_instaladas() {
-                nota(
-                    ui,
-                    &format!(
-                        "Precisa do usbip-win2 e do HidHide instalados, drivers de outros \
-                         projetos, já assinados. Agora: {falta}."
-                    ),
-                );
-            }
-            nota(
-                ui,
-                "Experimental, só pelo Bluetooth. O controle real fica escondido dos jogos \
-                 enquanto o virtual está ligado. O usbip-win2 já deu tela azul em algumas \
-                 máquinas.",
-            );
-        });
         ui.add_space(12.0);
         cartao(ui, "Bandeja", |ui| {
             if self.aviso_da_bandeja.is_some() {
@@ -1152,6 +1443,11 @@ impl Aplicativo {
                 );
             }
         });
+        ui.add_space(12.0);
+        // A janela, só com o controle: tela cheia, fechar e encerrar.
+        if let Some(pedido) = self.janela_pelo_controle(ui) {
+            self.atender_a_janela(ui.ctx(), pedido);
+        }
     }
 
     /// Guarda a escolha da chave "Manter na bandeja ao fechar". Na
@@ -1179,23 +1475,60 @@ impl Aplicativo {
     }
 
     pub(super) fn pagina_sobre(&mut self, ui: &mut Ui) {
-        desenho::cabecalho(ui, "Sobre", "O que já funciona e o que vem por aí.");
-        cartao(ui, "Em breve", |ui| {
-            for item in [
-                "Jogos do PC enxergando o DualSense como um controle que já entendem, com a vibração do jogo chegando a ele.",
-                "Som e háptica pelo Bluetooth.",
-                "Perfis por jogo e atalho no controle para ligar o mouse.",
-            ] {
+        desenho::cabecalho(
+            ui,
+            "Sobre",
+            "O que já funciona, o que é experimental e o que vem por aí.",
+        );
+        let lista = |ui: &mut Ui, itens: &[&str]| {
+            for item in itens {
                 ui.label(format!("•  {item}"));
             }
+        };
+        cartao(ui, "Já funciona", |ui| {
+            lista(
+                ui,
+                &[
+                    "Touchpad como mouse do computador.",
+                    "Luz, LEDs de jogador e gatilhos adaptáveis.",
+                    "Sensores ao vivo, bateria e teste de vibração.",
+                    "Áudio do controle e, no Windows, o som do PC no alto-falante dele.",
+                    "Uso do sofá: direcional, xis, ○, △ e □ navegam pela janela.",
+                ],
+            );
+        });
+        ui.add_space(12.0);
+        cartao(ui, "Experimental", |ui| {
+            lista(
+                ui,
+                &[
+                    "Controle virtual para os jogos (Xbox ou DualSense de cabo): só no \
+                     Windows, só pelo Bluetooth, e precisa do usbip-win2 e do HidHide. Fica \
+                     em Jogos.",
+                    "Teclado na tela.",
+                ],
+            );
+        });
+        ui.add_space(12.0);
+        cartao(ui, "Em breve", |ui| {
+            lista(
+                ui,
+                &[
+                    "Som e háptica dos jogos pelo Bluetooth.",
+                    "Perfis por jogo e atalho no controle para ligar o mouse.",
+                    "Menu rápido por cima do jogo e botão PS para chamar o DSR.",
+                    "Microfone do controle no Windows.",
+                ],
+            );
         });
         ui.add_space(12.0);
         cartao(ui, "Modo demonstração", |ui| {
             ui.label(
                 "Para ver a interface sem controle, abra com a opção --demonstracao: um \
-                 controle imaginário aperta as teclas sozinho.",
+                 controle imaginário aperta as teclas sozinho, e nada do sistema é tocado.",
             );
         });
+        ui.add_space(12.0);
         ui.add_space(12.0);
         nota(ui, &format!("DSR {}", env!("CARGO_PKG_VERSION")));
     }
