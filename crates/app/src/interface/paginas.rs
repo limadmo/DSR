@@ -1473,7 +1473,7 @@ impl Aplicativo {
                     "Luz, LEDs de jogador e gatilhos adaptáveis.",
                     "Sensores ao vivo, bateria e teste de vibração.",
                     "Áudio do controle e, no Windows, o som do PC no alto-falante dele.",
-                    "Uso do sofá: direcional, xis, ○, △ e □ navegam pela janela.",
+                    "Uso do sofá: o direcional e os botões do controle navegam pela janela.",
                 ],
             );
         });
