@@ -610,7 +610,14 @@ pub fn chave(ui: &mut Ui, ligado: &mut bool) -> Response {
         let fundo = p.tecla.lerp_to_gamma(p.destaque, t);
         let pintor = ui.painter();
         if t > 0.0 {
-            tema::brilho(pintor, rect.center(), rect.width(), p.destaque, 0.25 * t);
+            // Brilho curto: passa pouco da chave (dono, 21/12/2026).
+            tema::brilho(
+                pintor,
+                rect.center(),
+                rect.width() * 0.66,
+                p.destaque,
+                0.3 * t,
+            );
         }
         pintor.rect_filled(rect, raio, fundo);
         let x = lerp((rect.left() + raio)..=(rect.right() - raio), t);
@@ -652,7 +659,7 @@ pub fn ponto(ui: &mut Ui, cor: Color32, pulsar: bool) {
     } else {
         0.35
     };
-    tema::brilho(ui.painter(), rect.center(), 12.0, cor, intensidade);
+    tema::brilho(ui.painter(), rect.center(), 9.0, cor, intensidade);
     ui.painter().circle_filled(rect.center(), 4.5, cor);
 }
 
@@ -696,7 +703,7 @@ pub fn item_de_navegacao(
         let altura = 22.0 * t_sel;
         let barra =
             Rect::from_center_size(pos2(rect.left() + 3.0, rect.center().y), vec2(4.0, altura));
-        tema::brilho(pintor, barra.center(), 18.0, p.destaque, 0.5 * t_sel);
+        tema::brilho(pintor, barra.center(), 12.0, p.destaque, 0.5 * t_sel);
         pintor.rect_filled(barra, 2, p.destaque);
     }
     let cor = p.texto_fraco.lerp_to_gamma(p.texto, t_sel.max(t_sobre));
@@ -774,7 +781,7 @@ pub fn cartao_de_tema(ui: &mut Ui, tema_do_cartao: Tema, selecionado: bool) -> R
         tema::brilho(
             pintor,
             rect.center(),
-            rect.width() * 0.7,
+            rect.width() * 0.55,
             atual.destaque,
             0.22 * t_sel,
         );
@@ -805,7 +812,7 @@ pub fn cartao_de_tema(ui: &mut Ui, tema_do_cartao: Tema, selecionado: bool) -> R
         8,
         amostra.miolo,
     );
-    tema::brilho(pintor, controle.center(), 22.0, amostra.destaque, 0.7);
+    tema::brilho(pintor, controle.center(), 16.0, amostra.destaque, 0.7);
     pintor.circle_filled(controle.center(), 4.0, amostra.destaque);
     // Nome e descrição cabem na largura do cartão; o que sobrar vira "…".
     let largura_do_texto = rect.width() - 28.0;
@@ -996,7 +1003,7 @@ pub(crate) fn dedos(pintor: &egui::Painter, area: Rect, rastros: &Rastros, p: &P
             }
         }
         if let Some(ultimo) = pontos.last() {
-            tema::brilho(pintor, *ultimo, raio * 3.0, p.destaque, 0.7);
+            tema::brilho(pintor, *ultimo, raio * 2.2, p.destaque, 0.7);
             pintor.circle_filled(*ultimo, raio, p.destaque);
             pintor.circle_stroke(*ultimo, raio, Stroke::new(1.5, Color32::WHITE));
         }
