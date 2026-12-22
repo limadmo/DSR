@@ -4,6 +4,7 @@ description = "Protocolo USB/IP do lado do servidor: lê os pedidos do cliente e
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [dependencies]
 

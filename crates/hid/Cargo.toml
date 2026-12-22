@@ -4,6 +4,7 @@ description = "Acha, abre e conversa com o DualSense pelo HID do sistema, em mod
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [dependencies]
 ds-nucleo = { path = "../nucleo" }
