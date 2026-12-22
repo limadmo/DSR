@@ -197,7 +197,7 @@ pub struct EstadoDasPecas {
     pub led_do_mudo: bool,
     /// O botão PS no estilo do botão Guia do Xbox.
     pub botao_xbox: bool,
-    /// Frente e lados do controle inteiro, em radianos (aba Sensores).
+    /// Frente e lados do controle inteiro, em radianos (tela Testar).
     pub inclinacao: [f32; 2],
 }
 
@@ -367,15 +367,20 @@ pub fn instancias(e: &Encaixes, estado: &EstadoDasPecas, cores: &CoresDasPecas) 
 
     // O controle inteiro inclina em torno do meio do corpo: primeiro os lados
     // (rolagem, em z), depois a frente (arfagem, em x).
-    let [frente, lado] = estado.inclinacao;
-    let giro = M4::translacao(PIVO_DA_INCLINACAO)
-        * M4::giro_x(frente)
-        * M4::giro_z(lado)
-        * M4::translacao(-PIVO_DA_INCLINACAO);
+    let giro = giro_da_inclinacao(estado.inclinacao);
     for instancia in &mut saida {
         instancia.modelo = giro * instancia.modelo;
     }
     saida
+}
+
+/// O giro do controle inteiro em torno do meio do corpo: primeiro os lados
+/// (rolagem, em z), depois a frente (arfagem, em x).
+pub fn giro_da_inclinacao([frente, lado]: [f32; 2]) -> M4 {
+    M4::translacao(PIVO_DA_INCLINACAO)
+        * M4::giro_x(frente)
+        * M4::giro_z(lado)
+        * M4::translacao(-PIVO_DA_INCLINACAO)
 }
 
 // ---------------------------------------------------------------------------
@@ -683,7 +688,7 @@ impl Camera {
     /// O enquadramento é automático: os pontos do `casco` (a casca do
     /// controle) ficam inteiros e centrados na tela, seja qual for o giro. Nos
     /// focos, a imagem chega mais perto e anda em direção ao alvo da pose.
-    pub fn matriz(&self, aspecto: f32, casco: &[V3]) -> (M4, V3) {
+    pub fn matriz(&self, aspecto: f32, casco: &[V3], giro: Option<M4>) -> (M4, V3) {
         let aspecto = aspecto.max(0.2);
         let Pose {
             guinada,
@@ -719,6 +724,15 @@ impl Camera {
             (minimo[0] + maximo[0]) / 2.0 * (1.0 - puxar) + foco.x * puxar,
             (minimo[1] + maximo[1]) / 2.0 * (1.0 - puxar) + foco.y * puxar,
         ];
+        // Inclinado, o controle sai do quadro medido com ele reto: o quadro
+        // abre o que for preciso para ele caber inteiro, sem sair do lugar.
+        let meia = giro.map_or(meia, |giro| {
+            casco.iter().fold(meia, |meia, &ponto| {
+                let p = vista_proj.ponto(giro.ponto(ponto));
+                meia.max((p.x - centro[0]).abs())
+                    .max((p.y - centro[1]).abs())
+            })
+        });
         let s = MARGEM / meia / aproximacao.max(0.3);
         let ajuste = M4([
             [s, 0.0, 0.0, 0.0],
@@ -944,7 +958,7 @@ mod testes {
             v3(-75.0, -40.0, 52.0),
             v3(75.0, -40.0, 52.0),
         ];
-        let (m, _) = camera.matriz(1.6, &cantos);
+        let (m, _) = camera.matriz(1.6, &cantos, None);
         let mut maior = 0.0f32;
         for canto in cantos {
             let p = m.ponto(canto);

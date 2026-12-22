@@ -13,12 +13,16 @@ use enigo::{Axis, Button, Coordinate, Direction, Enigo, Mouse as _, Settings};
 
 use ds_nucleo::toque::{Botao, Evento};
 
+use crate::idioma::{com, t};
+
 /// Um "dente" da roda do mouse, na unidade de [`Evento::Rolar`].
 const DENTE_DA_RODA: i32 = 120;
 
 /// Ponteiro do sistema, aberto na primeira vez que é preciso.
 pub struct Ponteiro {
     enigo: Option<Enigo>,
+    /// Se o pedido de permissão já foi mostrado nesta abertura do aplicativo.
+    ja_pediu: bool,
     resto_vertical: i32,
     resto_horizontal: i32,
 }
@@ -28,6 +32,7 @@ impl Ponteiro {
     pub const fn novo() -> Self {
         Self {
             enigo: None,
+            ja_pediu: false,
             resto_vertical: 0,
             resto_horizontal: 0,
         }
@@ -44,7 +49,7 @@ impl Ponteiro {
                 Evento::Mover { dx, dy } => {
                     self.sistema()?
                         .move_mouse(dx, dy, Coordinate::Rel)
-                        .map_err(|e| format!("mover o ponteiro: {e}"))?;
+                        .map_err(|e| com(t().erro_mover, &[&e]))?;
                 }
                 Evento::Rolar {
                     vertical,
@@ -62,7 +67,7 @@ impl Ponteiro {
                     };
                     self.sistema()?
                         .button(botao, direcao)
-                        .map_err(|e| format!("botão do mouse: {e}"))?;
+                        .map_err(|e| com(t().erro_botao, &[&e]))?;
                 }
             }
         }
@@ -82,24 +87,65 @@ impl Ponteiro {
             // No `enigo`, positivo rola para baixo; no núcleo, para cima.
             self.sistema()?
                 .scroll(dentes_verticais.saturating_neg(), Axis::Vertical)
-                .map_err(|e| format!("rolar: {e}"))?;
+                .map_err(|e| com(t().erro_rolar, &[&e]))?;
         }
         if dentes_horizontais != 0 {
             self.sistema()?
                 .scroll(dentes_horizontais, Axis::Horizontal)
-                .map_err(|e| format!("rolar: {e}"))?;
+                .map_err(|e| com(t().erro_rolar, &[&e]))?;
         }
         Ok(())
     }
 
     fn sistema(&mut self) -> Result<&mut Enigo, String> {
         if self.enigo.is_none() {
-            let enigo = Enigo::new(&Settings::default())
-                .map_err(|e| format!("o sistema não deixou controlar o mouse: {e}"))?;
+            let enigo =
+                Enigo::new(&self.ajustes_da_abertura()).map_err(|e| com(t().erro_mouse, &[&e]))?;
             self.enigo = Some(enigo);
         }
         self.enigo
             .as_mut()
-            .ok_or_else(|| "o ponteiro do sistema não abriu".to_owned())
+            .ok_or_else(|| t().erro_ponteiro.to_owned())
+    }
+
+    /// Os ajustes de cada tentativa de abrir o ponteiro.
+    ///
+    /// No macOS, abrir sem a permissão de Acessibilidade faz o sistema
+    /// mostrar o pedido. A abertura é tentada de novo a cada toque enquanto
+    /// falhar, então só a primeira tentativa pede: as seguintes conferem em
+    /// silêncio se a permissão já foi dada. Nos outros sistemas a opção não
+    /// faz nada.
+    fn ajustes_da_abertura(&mut self) -> Settings {
+        let pedir = !self.ja_pediu;
+        self.ja_pediu = true;
+        Settings {
+            open_prompt_to_get_permissions: pedir,
+            ..Settings::default()
+        }
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::Ponteiro;
+
+    #[test]
+    fn so_a_primeira_tentativa_de_abrir_pede_a_permissao() {
+        let mut ponteiro = Ponteiro::novo();
+        assert!(
+            ponteiro
+                .ajustes_da_abertura()
+                .open_prompt_to_get_permissions
+        );
+        assert!(
+            !ponteiro
+                .ajustes_da_abertura()
+                .open_prompt_to_get_permissions
+        );
+        assert!(
+            !ponteiro
+                .ajustes_da_abertura()
+                .open_prompt_to_get_permissions
+        );
     }
 }

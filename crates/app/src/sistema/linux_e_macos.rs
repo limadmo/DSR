@@ -160,7 +160,7 @@ pub mod som_do_pc {
         ///
         /// Sempre.
         pub fn abrir(_agora: Instant, _captar: bool) -> Result<Self, String> {
-            Err("por enquanto, o som pelo Bluetooth só existe no Windows".to_owned())
+            Err(crate::idioma::t().so_windows_som.to_owned())
         }
 
         /// Nunca capta.
@@ -193,7 +193,7 @@ pub mod som_do_pc {
         ///
         /// Sempre.
         pub fn silencio(&mut self) -> Result<(u8, [u8; BYTES_DO_QUADRO]), Parada> {
-            Err(Parada::Falha("sem som neste sistema".to_owned()))
+            Err(Parada::Falha(crate::idioma::t().sem_som.to_owned()))
         }
     }
 
@@ -207,7 +207,7 @@ pub mod som_do_pc {
         ///
         /// Sempre.
         pub fn nova() -> Result<Self, String> {
-            Err("por enquanto, o medidor de voz só existe no Windows".to_owned())
+            Err(crate::idioma::t().so_windows_medidor.to_owned())
         }
 
         /// Nunca há nível.
@@ -241,7 +241,7 @@ pub mod controle_virtual {
     ///
     /// Sempre.
     pub fn ferramentas_instaladas() -> Result<(), String> {
-        Err("por enquanto, o controle virtual só existe no Windows".to_owned())
+        Err(crate::idioma::t().so_windows_virtual.to_owned())
     }
 
     /// Nada a desfazer.
@@ -259,7 +259,7 @@ pub mod controle_virtual {
         ///
         /// Sempre.
         pub fn ligar(_tipo: ParaJogos, _espelho: Espelho) -> Result<Self, String> {
-            Err("por enquanto, o controle virtual só existe no Windows".to_owned())
+            Err(crate::idioma::t().so_windows_virtual.to_owned())
         }
 
         /// Nunca chega aqui.

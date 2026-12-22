@@ -36,6 +36,7 @@ use winit::window::WindowId;
 use crate::bandeja::{Bandeja, Pedido};
 use crate::canal::{self, Escolhido, Ola, ParaAInterface, ParaOResidente};
 use crate::guardados::Guardados;
+use crate::idioma::{self, com, t};
 use crate::inicio;
 use crate::instancia;
 use crate::servico::{
@@ -49,6 +50,9 @@ pub const MODO_INTERFACE: &str = "--interface";
 const ESPERA_PARA_GRAVAR: Duration = Duration::from_millis(500);
 /// Ao encerrar, quanto esperar a janela fechar sozinha antes de derrubá-la.
 const ESPERA_PELA_JANELA: Duration = Duration::from_secs(3);
+/// Ao encerrar, o prazo para a janela e o serviço pararem. Passado ele, o
+/// processo sai de qualquer jeito (issue 61).
+const PRAZO_PARA_SAIR: Duration = Duration::from_secs(12);
 /// Mensagens que podem esperar na fila para a interface. Se ela parar de
 /// ler, as que passarem disso são descartadas, e o residente não trava.
 const FILA_PARA_A_INTERFACE: usize = 256;
@@ -379,9 +383,10 @@ pub fn rodar(argumentos: &[String], escuta: Option<TcpListener>) -> Result<(), S
     crate::sistema::preparar_o_laco_do_residente(&mut construtor);
     let laco = construtor
         .build()
-        .map_err(|e| format!("o laço de eventos não começou: {e}"))?;
+        .map_err(|e| com(t().erro_laco_nao_comecou, &[&e]))?;
     let proxy = laco.create_proxy();
 
+    idioma::usar(ajustes.idioma);
     let escolhas = Escolhas::novas(ajustes);
     let a_vista = Arc::new(AtomicBool::new(false));
     let servico = {
@@ -393,7 +398,7 @@ pub fn rodar(argumentos: &[String], escuta: Option<TcpListener>) -> Result<(), S
                 let _ = proxy.send_event(Aviso::Servico(mudanca));
             }
         })
-        .map_err(|e| format!("o serviço do controle não começou: {e}"))?
+        .map_err(|e| com(t().erro_servico, &[&e]))?
     };
     if let Some(comando) = escolhas.ao_comecar() {
         servico.enviar(comando);
@@ -422,7 +427,7 @@ pub fn rodar(argumentos: &[String], escuta: Option<TcpListener>) -> Result<(), S
         saindo_ate: None,
     };
     laco.run_app(&mut residente)
-        .map_err(|e| format!("o laço de eventos parou: {e}"))
+        .map_err(|e| com(t().erro_laco_parou, &[&e]))
 }
 
 impl Residente {
@@ -455,7 +460,7 @@ impl Residente {
         if let Some(bandeja) = &mut self.bandeja {
             let (conectado, mut dica) = situacao_na_bandeja(estado);
             if let Some(aviso) = &self.aviso_da_janela {
-                dica = format!("{dica}\nA janela não abriu: {aviso}");
+                dica = format!("{dica}\n{}", com(t().dica_janela, &[aviso]));
             }
             bandeja.mostrar(conectado, &dica);
         }
@@ -491,6 +496,10 @@ impl Residente {
         match abrir_o_processo(numero, &self.para_a_interface, &self.proxy, vigia) {
             Ok((filho, envio)) => {
                 envio.enviar_ola(ola);
+                // A janela abre à vista, e a interface só avisa quando isso
+                // muda. Sem marcar aqui, as teclas do controle nunca a
+                // acordavam: numa tela parada os botões não respondiam.
+                self.a_vista.store(true, Ordering::Relaxed);
                 self.janela = Some(Janela {
                     numero,
                     filho,
@@ -527,8 +536,18 @@ impl Residente {
         match mensagem {
             ParaOResidente::Aplicar(escolhido) => {
                 let estado = self.servico.estado();
+                let idioma_de_antes = self.escolhas.ajustes.idioma;
                 let comandos = self.escolhas.aplicar(escolhido, &estado, Instant::now());
                 self.mandar_ao_servico(comandos);
+                // A pessoa trocou o idioma na tela: a bandeja troca junto.
+                let idioma = self.escolhas.ajustes.idioma;
+                if idioma != idioma_de_antes {
+                    idioma::usar(idioma);
+                    if let Some(bandeja) = &self.bandeja {
+                        bandeja.traduzir();
+                    }
+                    self.mostrar_na_bandeja(&estado);
+                }
             }
             ParaOResidente::Vibrar {
                 esquerdo,
@@ -581,14 +600,24 @@ impl Residente {
 
     /// Encerra de vez: grava o que falta, para o serviço e sai do laço.
     fn terminar(&mut self, laco: &ActiveEventLoop) {
+        // O ícone some primeiro: daqui em diante esta linha espera pela
+        // janela e pelo serviço, e um ícone que ficasse não atenderia clique
+        // nenhum (issues 60 e 61).
+        self.bandeja = None;
+        self.gravar(true);
+        // Se a espera abaixo não voltar, o processo sai assim mesmo. O que o
+        // controle virtual deixou escondido é desfeito na próxima abertura.
+        let _ = thread::Builder::new()
+            .name("dsr saida".to_owned())
+            .spawn(|| {
+                thread::sleep(PRAZO_PARA_SAIR);
+                std::process::exit(0);
+            });
         // A janela que ainda está aqui não fechou no prazo.
         if let Some(janela) = self.janela.take() {
             janela.derrubar();
         }
-        self.gravar(true);
         self.servico.encerrar();
-        // O ícone some já, e não só quando o processo acabar.
-        self.bandeja = None;
         laco.exit();
     }
 
@@ -670,18 +699,18 @@ fn abrir_o_processo(
     proxy: &EventLoopProxy<Aviso>,
     vigia: Vigia,
 ) -> Result<(Child, Arc<Envio>), String> {
-    let programa = std::env::current_exe().map_err(|e| format!("caminho do programa: {e}"))?;
+    let programa = std::env::current_exe().map_err(|e| com(t().erro_caminho_do_programa, &[&e]))?;
     let mut filho = Command::new(programa)
         .arg(MODO_INTERFACE)
         .args(argumentos)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("o processo da janela não começou: {e}"))?;
+        .map_err(|e| com(t().erro_janela_processo, &[&e]))?;
     let (Some(entrada), Some(saida)) = (filho.stdin.take(), filho.stdout.take()) else {
         let _ = filho.kill();
         let _ = filho.wait();
-        return Err("o processo da janela começou sem canal".to_owned());
+        return Err(t().erro_janela_sem_canal.to_owned());
     };
     let (fila, a_escrever) = mpsc::sync_channel(FILA_PARA_A_INTERFACE);
     let envio = Arc::new(Envio {
@@ -700,7 +729,7 @@ fn abrir_o_processo(
     if let Err(erro) = threads {
         let _ = filho.kill();
         let _ = filho.wait();
-        return Err(format!("as threads do canal não começaram: {erro}"));
+        return Err(com(t().erro_threads_do_canal, &[&erro]));
     }
     Ok((filho, envio))
 }
@@ -746,22 +775,23 @@ fn ler_da_interface(
 
 /// Se há controle e a dica do ícone da bandeja.
 fn situacao_na_bandeja(estado: &Estado) -> (bool, String) {
+    let t = t();
     match &estado.conexao {
         Conexao::Conectado(aparelho) => {
             let como = if aparelho.imaginario {
-                "demonstração".to_owned()
+                t.dica_demonstracao.to_owned()
             } else {
-                format!("por {}", nome_do_transporte(aparelho.transporte))
+                com(t.dica_por, &[&nome_do_transporte(aparelho.transporte)])
             };
             let bateria = estado
                 .entrada
                 .as_ref()
-                .map(|e| format!(", bateria {}%", e.bateria.percentual.min(100)))
+                .map(|e| com(t.dica_bateria, &[&e.bateria.percentual.min(100)]))
                 .unwrap_or_default();
             (true, format!("DSR\n{} ({como}){bateria}", aparelho.nome))
         }
-        Conexao::Procurando => (false, "DSR\nProcurando o controle".to_owned()),
-        Conexao::SemHid(_) => (false, "DSR\nSem acesso ao controle".to_owned()),
+        Conexao::Procurando => (false, format!("DSR\n{}", t.dica_procurando)),
+        Conexao::SemHid(_) => (false, format!("DSR\n{}", t.dica_sem_acesso)),
     }
 }
 

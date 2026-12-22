@@ -28,12 +28,13 @@ impl EfeitoDeLuz {
 
     /// Nome para mostrar na tela.
     #[must_use]
-    pub const fn nome(self) -> &'static str {
+    pub fn nome(self) -> &'static str {
+        let t = crate::idioma::t();
         match self {
-            Self::Fixa => "Fixa",
-            Self::Respirar => "Respirar",
-            Self::ArcoIris => "Arco-íris",
-            Self::Bateria => "Bateria",
+            Self::Fixa => t.luz_fixa,
+            Self::Respirar => t.luz_respirar,
+            Self::ArcoIris => t.luz_arco_iris,
+            Self::Bateria => t.luz_bateria,
         }
     }
 

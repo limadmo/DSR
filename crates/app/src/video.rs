@@ -56,7 +56,7 @@ pub struct SoPorSoftware;
 
 impl fmt::Display for SoPorSoftware {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("as APIs de vídeo do sistema só acharam desenho por software")
+        f.write_str(crate::idioma::t().erro_so_software)
     }
 }
 

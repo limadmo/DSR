@@ -12,10 +12,6 @@ use ds_nucleo::entrada::{ALTURA_DO_TOUCHPAD, Entrada, LARGURA_DO_TOUCHPAD};
 
 use crate::tema::{self, Paleta, Tema};
 
-/// Altura de um item da barra lateral com folga, contando o vão até o próximo.
-pub const PASSO_DO_ITEM: f32 = 52.0;
-/// Vão entre os itens da barra lateral, com folga.
-const VAO_ENTRE_ITENS: f32 = 10.0;
 /// Duração das animações das teclas, em segundos.
 const ANIMACAO_DA_TECLA: f32 = 0.14;
 /// Quantos pontos o rastro de um analógico guarda.
@@ -136,6 +132,7 @@ pub fn cartao_de_resumo(
         Sense::hover()
     };
     let (rect, resposta) = ui.allocate_exact_size(vec2(largura, ALTURA_DO_RESUMO), sentido);
+    anotar_o_raio(ui, resposta.id, f32::from(tema::RAIO_DO_CARTAO));
     let sobre = clicavel && resposta.hovered();
     let t = ui
         .ctx()
@@ -199,6 +196,179 @@ pub fn cartao_de_resumo(
     }
 }
 
+/// Botão grande, para ler e acertar de longe (issue 56): título e, embaixo,
+/// uma linha de detalhe. Ocupa a largura disponível e tem pelo menos
+/// `altura_minima`. O `primario` vem cheio da cor de destaque: é a primeira
+/// ação da tela. Com `icone`, ele vem à esquerda do texto.
+pub fn botao_grande(
+    ui: &mut Ui,
+    icone: Option<crate::icones::Icone>,
+    titulo: &str,
+    detalhe: &str,
+    primario: bool,
+    altura_minima: f32,
+) -> Response {
+    const MARGEM: Vec2 = vec2(20.0, 14.0);
+    const VAO: f32 = 3.0;
+    let p = tema::paleta(ui);
+    let largura = ui.available_width();
+    let (cor_do_titulo, cor_do_detalhe) = if primario {
+        (p.sobre_destaque, p.sobre_destaque.gamma_multiply(0.85))
+    } else {
+        (p.texto, p.texto_fraco)
+    };
+    let recuo = if icone.is_some() { 36.0 } else { 0.0 };
+    let dentro = (largura - 2.0 * MARGEM.x - recuo).max(40.0);
+    let galeria_do_titulo = ui.painter().layout(
+        titulo.to_owned(),
+        FontId::proportional(18.0),
+        cor_do_titulo,
+        dentro,
+    );
+    let galeria_do_detalhe = (!detalhe.is_empty()).then(|| {
+        ui.painter().layout(
+            detalhe.to_owned(),
+            FontId::proportional(13.5),
+            cor_do_detalhe,
+            dentro,
+        )
+    });
+    let altura_do_texto = galeria_do_titulo.size().y
+        + galeria_do_detalhe
+            .as_ref()
+            .map_or(0.0, |g| VAO + g.size().y);
+    let altura = (altura_do_texto + 2.0 * MARGEM.y).max(altura_minima);
+    let (rect, resposta) = ui.allocate_exact_size(vec2(largura, altura), Sense::click());
+    anotar_o_raio(ui, resposta.id, f32::from(tema::RAIO_DO_CARTAO));
+    resposta.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), titulo));
+    if ui.is_rect_visible(rect) {
+        let aceso = resposta.hovered() || resposta.has_focus();
+        let t = ui
+            .ctx()
+            .animate_bool_with_time(resposta.id.with("aceso"), aceso, 0.12);
+        let fundo = if primario {
+            p.destaque
+        } else if p.escura {
+            p.cartao
+                .gamma_multiply(0.9)
+                .lerp_to_gamma(p.destaque, 0.10 * t)
+        } else {
+            p.cartao.lerp_to_gamma(p.destaque, 0.10 * t)
+        };
+        let pintor = ui.painter();
+        pintor.rect_filled(rect, tema::RAIO_DO_CARTAO, fundo);
+        pintor.rect_stroke(
+            rect,
+            tema::RAIO_DO_CARTAO,
+            Stroke::new(1.0, p.borda.lerp_to_gamma(p.destaque, t)),
+            StrokeKind::Inside,
+        );
+        let topo = rect.center().y - altura_do_texto / 2.0;
+        let altura_do_titulo = galeria_do_titulo.size().y;
+        if let Some(icone) = icone {
+            crate::icones::desenhar(
+                pintor,
+                Rect::from_center_size(
+                    pos2(rect.left() + MARGEM.x + 11.0, rect.center().y),
+                    Vec2::splat(22.0),
+                ),
+                icone,
+                cor_do_titulo.lerp_to_gamma(p.destaque, if primario { 0.0 } else { t }),
+            );
+        }
+        pintor.galley(
+            pos2(rect.left() + MARGEM.x + recuo, topo),
+            galeria_do_titulo,
+            cor_do_titulo,
+        );
+        if let Some(galeria) = galeria_do_detalhe {
+            pintor.galley(
+                pos2(
+                    rect.left() + MARGEM.x + recuo,
+                    topo + altura_do_titulo + VAO,
+                ),
+                galeria,
+                cor_do_detalhe,
+            );
+        }
+    }
+    resposta.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+/// As teclas do controle que navegam pela janela.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TeclaDeFace {
+    Xis,
+    Circulo,
+    Triangulo,
+    Quadrado,
+}
+
+/// Lembrete do rodapé: o símbolo da tecla do controle e o que ela faz. O
+/// `clicavel` dá para clicar com o mouse, mas não entra no caminho do foco.
+pub fn lembrete_de_tecla(ui: &mut Ui, tecla: TeclaDeFace, texto: &str, clicavel: bool) -> Response {
+    const CAIXA: f32 = 24.0;
+    let p = tema::paleta(ui);
+    let galeria =
+        ui.painter()
+            .layout_no_wrap(texto.to_owned(), FontId::proportional(14.0), p.texto_fraco);
+    let tamanho = vec2(CAIXA + 8.0 + galeria.size().x, CAIXA);
+    let sentido = if clicavel {
+        Sense::CLICK
+    } else {
+        Sense::hover()
+    };
+    let (rect, resposta) = ui.allocate_exact_size(tamanho, sentido);
+    if ui.is_rect_visible(rect) {
+        let cor = if clicavel && resposta.hovered() {
+            p.destaque
+        } else {
+            p.texto
+        };
+        let pintor = ui.painter();
+        let caixa = Rect::from_min_size(rect.min, Vec2::splat(CAIXA));
+        pintor.rect_filled(caixa, 7.0, p.tecla);
+        pintor.rect_stroke(caixa, 7.0, Stroke::new(1.0, p.borda), StrokeKind::Inside);
+        let c = caixa.center();
+        let traco = Stroke::new(1.8, cor);
+        match tecla {
+            TeclaDeFace::Xis => {
+                let d = 5.0;
+                pintor.line_segment([c + vec2(-d, -d), c + vec2(d, d)], traco);
+                pintor.line_segment([c + vec2(-d, d), c + vec2(d, -d)], traco);
+            }
+            TeclaDeFace::Circulo => {
+                pintor.circle_stroke(c, 5.5, traco);
+            }
+            TeclaDeFace::Triangulo => {
+                let pontos = vec![c + vec2(0.0, -6.0), c + vec2(6.0, 4.5), c + vec2(-6.0, 4.5)];
+                pintor.add(egui::Shape::closed_line(pontos, traco));
+            }
+            TeclaDeFace::Quadrado => {
+                pintor.rect_stroke(
+                    Rect::from_center_size(c, Vec2::splat(10.0)),
+                    1.0,
+                    traco,
+                    StrokeKind::Middle,
+                );
+            }
+        }
+        pintor.galley(
+            pos2(
+                caixa.right() + 8.0,
+                rect.center().y - galeria.size().y / 2.0,
+            ),
+            galeria,
+            p.texto_fraco,
+        );
+    }
+    if clicavel {
+        resposta.on_hover_cursor(CursorIcon::PointingHand)
+    } else {
+        resposta
+    }
+}
+
 /// Bolinha de cor, do tamanho de uma linha de texto.
 pub fn bolinha(ui: &mut Ui, cor: Color32) {
     let (rect, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
@@ -224,37 +394,63 @@ pub fn deslizante(ui: &mut Ui, deslizante: egui::Slider<'_>, nome: &str) -> Resp
     .inner
 }
 
-/// Título e subtítulo de uma página.
-pub fn cabecalho(ui: &mut Ui, titulo: &str, subtitulo: &str) {
-    let p = tema::paleta(ui);
-    ui.add_space(4.0);
-    ui.label(RichText::new(titulo).size(32.0).strong().color(p.texto));
-    ui.label(RichText::new(subtitulo).size(15.0).color(p.texto_fraco));
-    ui.add_space(12.0);
+/// Anota o raio dos cantos de uma peça própria, para o anel do foco
+/// acompanhar o mesmo formato ([`raio_da_peca`]).
+pub fn anotar_o_raio(ui: &Ui, id: Id, raio: f32) {
+    ui.data_mut(|dados| dados.insert_temp(id.with("raio-dos-cantos"), raio));
 }
 
-/// Cabeçalho com algo à direita do título, como o aparelho e a bateria. Se a
-/// janela for estreita demais para os dois, o lado desce para baixo do
-/// título.
+/// O raio dos cantos da peça `id`: o que ela anotou, ou o das peças prontas
+/// do egui (botões, caixas e barras), que é o do tema.
+pub fn raio_da_peca(ctx: &egui::Context, id: Id) -> f32 {
+    ctx.data(|dados| dados.get_temp(id.with("raio-dos-cantos")))
+        .unwrap_or_else(|| f32::from(ctx.global_style().visuals.widgets.inactive.corner_radius.nw))
+}
+
+/// Onde fica guardado o título da tela aberta, de um quadro para o outro.
+fn id_do_titulo() -> egui::Id {
+    egui::Id::unique("titulo-da-tela")
+}
+
+/// O título da tela aberta, como a página o deu no último quadro. Quem o
+/// mostra é a faixa do alto, na mesma linha da situação do controle: assim o
+/// título não gasta uma linha só para ele.
+pub fn titulo_da_tela(ctx: &egui::Context) -> Option<String> {
+    ctx.data(|dados| dados.get_temp(id_do_titulo()))
+}
+
+/// Título e subtítulo de uma página. O título vai para a faixa do alto
+/// ([`titulo_da_tela`]); aqui só aparece o subtítulo, se houver.
+pub fn cabecalho(ui: &mut Ui, titulo: &str, subtitulo: &str) {
+    let p = tema::paleta(ui);
+    ui.data_mut(|dados| dados.insert_temp(id_do_titulo(), titulo.to_owned()));
+    if !subtitulo.is_empty() {
+        ui.label(RichText::new(subtitulo).size(15.0).color(p.texto_fraco));
+        ui.add_space(12.0);
+    }
+}
+
+/// Cabeçalho com algo à direita do subtítulo. O título vai para a faixa do
+/// alto, como em [`cabecalho`]. Se a janela for estreita demais para os dois,
+/// o lado desce para baixo do subtítulo.
 pub fn cabecalho_com_lado(ui: &mut Ui, titulo: &str, subtitulo: &str, lado: impl FnOnce(&mut Ui)) {
     let p = tema::paleta(ui);
-    let fonte = FontId::proportional(32.0);
-    let largura_do_titulo = ui
+    ui.data_mut(|dados| dados.insert_temp(id_do_titulo(), titulo.to_owned()));
+    let fonte = FontId::proportional(15.0);
+    let largura_do_subtitulo = ui
         .painter()
-        .layout_no_wrap(titulo.to_owned(), fonte, p.texto)
+        .layout_no_wrap(subtitulo.to_owned(), fonte, p.texto_fraco)
         .size()
         .x;
-    ui.add_space(4.0);
     lados_ou_empilhados(
         ui,
         "cabecalho",
-        largura_do_titulo,
+        largura_do_subtitulo,
         |ui| {
-            ui.label(RichText::new(titulo).size(32.0).strong().color(p.texto));
+            ui.label(RichText::new(subtitulo).size(15.0).color(p.texto_fraco));
         },
         lado,
     );
-    ui.label(RichText::new(subtitulo).size(15.0).color(p.texto_fraco));
     ui.add_space(12.0);
 }
 
@@ -399,6 +595,8 @@ pub fn etiqueta(ui: &mut Ui, texto: &str, cor: Option<Color32>) {
 pub fn chave(ui: &mut Ui, ligado: &mut bool) -> Response {
     let tamanho = vec2(46.0, 26.0);
     let (rect, mut resposta) = ui.allocate_exact_size(tamanho, Sense::click());
+    // A chave é uma pílula: o anel também.
+    anotar_o_raio(ui, resposta.id, tamanho.y / 2.0);
     if resposta.clicked() {
         *ligado = !*ligado;
         resposta.mark_changed();
@@ -412,7 +610,14 @@ pub fn chave(ui: &mut Ui, ligado: &mut bool) -> Response {
         let fundo = p.tecla.lerp_to_gamma(p.destaque, t);
         let pintor = ui.painter();
         if t > 0.0 {
-            tema::brilho(pintor, rect.center(), rect.width(), p.destaque, 0.25 * t);
+            // Brilho curto: passa pouco da chave (dono, 21/12/2026).
+            tema::brilho(
+                pintor,
+                rect.center(),
+                rect.width() * 0.66,
+                p.destaque,
+                0.3 * t,
+            );
         }
         pintor.rect_filled(rect, raio, fundo);
         let x = lerp((rect.left() + raio)..=(rect.right() - raio), t);
@@ -454,9 +659,14 @@ pub fn ponto(ui: &mut Ui, cor: Color32, pulsar: bool) {
     } else {
         0.35
     };
-    tema::brilho(ui.painter(), rect.center(), 12.0, cor, intensidade);
+    tema::brilho(ui.painter(), rect.center(), 9.0, cor, intensidade);
     ui.painter().circle_filled(rect.center(), 4.5, cor);
 }
+
+/// Passo de um item da barra lateral, com folga.
+pub const PASSO_DO_ITEM: f32 = 46.0;
+/// Vão entre dois itens da barra lateral.
+const VAO_ENTRE_ITENS: f32 = 8.0;
 
 /// Item da barra lateral, com fundo e marca animados. `altura` é o passo até
 /// o próximo item ([`PASSO_DO_ITEM`] com folga); quem chama zera o
@@ -473,13 +683,17 @@ pub fn item_de_navegacao(
     // `altura` inclui o vão até o próximo item; a pílula fica com o resto.
     let corpo = (altura - VAO_ENTRE_ITENS).max(altura * 0.82);
     let (rect, resposta) = ui.allocate_exact_size(vec2(largura, corpo), Sense::click());
+    anotar_o_raio(ui, resposta.id, 12.0);
+    resposta.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), texto));
     ui.add_space(altura - corpo);
     let t_sel = ui
         .ctx()
         .animate_bool_with_time(resposta.id.with("sel"), selecionado, 0.2);
-    let t_sobre =
-        ui.ctx()
-            .animate_bool_with_time(resposta.id.with("sobre"), resposta.hovered(), 0.12);
+    let t_sobre = ui.ctx().animate_bool_with_time(
+        resposta.id.with("sobre"),
+        resposta.hovered() || resposta.has_focus(),
+        0.12,
+    );
     let pintor = ui.painter();
     let fundo = p
         .destaque
@@ -489,7 +703,7 @@ pub fn item_de_navegacao(
         let altura = 22.0 * t_sel;
         let barra =
             Rect::from_center_size(pos2(rect.left() + 3.0, rect.center().y), vec2(4.0, altura));
-        tema::brilho(pintor, barra.center(), 18.0, p.destaque, 0.5 * t_sel);
+        tema::brilho(pintor, barra.center(), 12.0, p.destaque, 0.5 * t_sel);
         pintor.rect_filled(barra, 2, p.destaque);
     }
     let cor = p.texto_fraco.lerp_to_gamma(p.texto, t_sel.max(t_sobre));
@@ -549,12 +763,106 @@ pub fn cor_da_carga(percentual: u8) -> Color32 {
     }
 }
 
-/// Cartão de escolha de tema, com uma miniatura das cores.
+/// O aplicativo em miniatura, nas cores de `a`: a barra da esquerda com o
+/// item aberto, um título, um cartão com uma chave ligada e um botão. Quem
+/// olha vê a janela como ela fica com o tema (dono, 21/12/2026, issue 56:
+/// a miniatura de antes, um controle estilizado, não dizia nada).
+fn miniatura_do_aplicativo(pintor: &egui::Painter, m: Rect, a: &Paleta) {
+    // O fundo, em degradê. A malha não tem cantos redondos.
+    let mut malha = egui::Mesh::default();
+    malha.colored_vertex(m.left_top(), a.fundo_topo);
+    malha.colored_vertex(m.right_top(), a.fundo_topo);
+    malha.colored_vertex(m.left_bottom(), a.fundo_base);
+    malha.colored_vertex(m.right_bottom(), a.fundo_base);
+    malha.add_triangle(0, 1, 2);
+    malha.add_triangle(1, 3, 2);
+    pintor.add(malha);
+    let linha = |x: f32, y: f32, largura: f32, altura: f32, cor: Color32| {
+        pintor.rect_filled(
+            Rect::from_min_size(pos2(x, y), vec2(largura, altura)),
+            altura / 2.0,
+            cor,
+        );
+    };
+
+    // A barra da esquerda: três itens, o do meio aberto.
+    let barra = (m.width() * 0.24).clamp(34.0, 60.0);
+    pintor.rect_filled(
+        Rect::from_min_max(m.min, pos2(m.left() + barra, m.bottom())),
+        0,
+        a.lateral,
+    );
+    for (indice, aberto) in [false, true, false].into_iter().enumerate() {
+        let y = m.top() + 10.0 + indice as f32 * 17.0;
+        let item = Rect::from_min_size(pos2(m.left() + 5.0, y), vec2(barra - 10.0, 12.0));
+        if aberto {
+            pintor.rect_filled(item, 4, a.destaque.gamma_multiply(0.22));
+            linha(item.left(), item.top() + 2.0, 2.5, 8.0, a.destaque);
+        }
+        let cor = if aberto { a.texto } else { a.texto_fraco };
+        linha(
+            item.left() + 7.0,
+            item.center().y - 1.5,
+            item.width() - 14.0,
+            3.0,
+            cor.gamma_multiply(if aberto { 0.9 } else { 0.55 }),
+        );
+    }
+
+    // A tela: o título, um cartão com dois textos e a chave, e um botão.
+    let x = m.left() + barra + 10.0;
+    let largura = m.right() - 10.0 - x;
+    linha(x, m.top() + 9.0, largura * 0.34, 4.5, a.texto);
+    let cartao = Rect::from_min_size(pos2(x, m.top() + 20.0), vec2(largura, 26.0));
+    pintor.rect_filled(cartao, 5, a.cartao);
+    pintor.rect_stroke(cartao, 5, Stroke::new(1.0, a.borda), StrokeKind::Inside);
+    linha(
+        cartao.left() + 7.0,
+        cartao.top() + 8.0,
+        largura * 0.4,
+        3.0,
+        a.texto,
+    );
+    linha(
+        cartao.left() + 7.0,
+        cartao.top() + 15.5,
+        largura * 0.28,
+        3.0,
+        a.texto_fraco,
+    );
+    let chave = Rect::from_min_size(
+        pos2(cartao.right() - 27.0, cartao.center().y - 5.5),
+        vec2(20.0, 11.0),
+    );
+    pintor.rect_filled(chave, 5.5, a.destaque);
+    pintor.circle_filled(
+        pos2(chave.right() - 5.5, chave.center().y),
+        3.5,
+        Color32::WHITE,
+    );
+    let botao = Rect::from_min_size(pos2(x, m.top() + 51.0), vec2(largura * 0.3, 10.0));
+    pintor.rect_filled(botao, 5, a.destaque);
+    linha(
+        botao.left() + 6.0,
+        botao.center().y - 1.25,
+        botao.width() - 12.0,
+        2.5,
+        a.sobre_destaque,
+    );
+    let outro = Rect::from_min_size(
+        pos2(botao.right() + 6.0, botao.top()),
+        vec2(largura * 0.22, 10.0),
+    );
+    pintor.rect_filled(outro, 5, a.tecla);
+}
+
+/// Cartão de escolha de tema, com uma miniatura do aplicativo nas cores dele.
 pub fn cartao_de_tema(ui: &mut Ui, tema_do_cartao: Tema, selecionado: bool) -> Response {
     let atual = tema::paleta(ui);
     let amostra = tema_do_cartao.paleta(ui.ctx().system_theme() == Some(egui::Theme::Dark));
     let largura = ui.available_width();
     let (rect, resposta) = ui.allocate_exact_size(vec2(largura, 132.0), Sense::click());
+    anotar_o_raio(ui, resposta.id, f32::from(tema::RAIO_DO_CARTAO));
     let t_sel = ui
         .ctx()
         .animate_bool_with_time(resposta.id.with("sel"), selecionado, 0.2);
@@ -566,7 +874,7 @@ pub fn cartao_de_tema(ui: &mut Ui, tema_do_cartao: Tema, selecionado: bool) -> R
         tema::brilho(
             pintor,
             rect.center(),
-            rect.width() * 0.7,
+            rect.width() * 0.55,
             atual.destaque,
             0.22 * t_sel,
         );
@@ -576,29 +884,18 @@ pub fn cartao_de_tema(ui: &mut Ui, tema_do_cartao: Tema, selecionado: bool) -> R
         rect.min + vec2(10.0, 10.0),
         pos2(rect.right() - 10.0, rect.top() + 78.0),
     );
-    let mut malha = egui::Mesh::default();
-    malha.colored_vertex(miniatura.left_top(), amostra.fundo_topo);
-    malha.colored_vertex(miniatura.right_top(), amostra.fundo_topo);
-    malha.colored_vertex(miniatura.left_bottom(), amostra.fundo_base);
-    malha.colored_vertex(miniatura.right_bottom(), amostra.fundo_base);
-    malha.add_triangle(0, 1, 2);
-    malha.add_triangle(1, 3, 2);
-    // A malha não tem cantos redondos; a miniatura fica com cantos retos.
-    pintor.add(malha);
-    let lateral = Rect::from_min_max(
-        miniatura.min,
-        pos2(miniatura.left() + 26.0, miniatura.bottom()),
-    );
-    pintor.rect_filled(lateral, 0, amostra.lateral);
-    let controle = Rect::from_center_size(miniatura.center() + vec2(14.0, 0.0), vec2(70.0, 34.0));
-    pintor.rect_filled(controle, 14, amostra.corpo);
-    pintor.rect_filled(
-        Rect::from_center_size(controle.center(), vec2(30.0, 30.0)),
-        8,
-        amostra.miolo,
-    );
-    tema::brilho(pintor, controle.center(), 22.0, amostra.destaque, 0.7);
-    pintor.circle_filled(controle.center(), 4.0, amostra.destaque);
+    if tema_do_cartao == Tema::Sistema {
+        // Metade clara, metade escura: é o que "seguir o sistema" quer dizer.
+        miniatura_do_aplicativo(pintor, miniatura, &tema_do_cartao.paleta(false));
+        let escura = Rect::from_min_max(pos2(miniatura.center().x, miniatura.top()), miniatura.max);
+        miniatura_do_aplicativo(
+            &pintor.with_clip_rect(escura),
+            miniatura,
+            &tema_do_cartao.paleta(true),
+        );
+    } else {
+        miniatura_do_aplicativo(pintor, miniatura, &amostra);
+    }
     // Nome e descrição cabem na largura do cartão; o que sobrar vira "…".
     let largura_do_texto = rect.width() - 28.0;
     let mut cortado = false;
@@ -717,7 +1014,7 @@ pub struct Cena<'a> {
     /// como botão Xbox" ligada).
     pub botao_xbox: bool,
     /// Frente e lados do controle real, em radianos: no 3D, o controle
-    /// inclina junto. Zero fora da aba Sensores.
+    /// inclina junto. Zero fora da tela Testar.
     pub inclinacao: [f32; 2],
     /// Tremor do desenho, de 0 a 1, durante o teste de vibração.
     pub tremor: f32,
@@ -788,7 +1085,7 @@ pub(crate) fn dedos(pintor: &egui::Painter, area: Rect, rastros: &Rastros, p: &P
             }
         }
         if let Some(ultimo) = pontos.last() {
-            tema::brilho(pintor, *ultimo, raio * 3.0, p.destaque, 0.7);
+            tema::brilho(pintor, *ultimo, raio * 2.2, p.destaque, 0.7);
             pintor.circle_filled(*ultimo, raio, p.destaque);
             pintor.circle_stroke(*ultimo, raio, Stroke::new(1.5, Color32::WHITE));
         }
@@ -819,8 +1116,8 @@ pub fn touchpad(ui: &mut Ui, rastros: &Rastros, clicado: bool, largura: f32) {
         Stroke::new(1.0, p.texto_fraco.gamma_multiply(0.25)),
     );
     for (texto, x) in [
-        ("botão esquerdo", rect.left() + 12.0),
-        ("botão direito", meio + 12.0),
+        (crate::idioma::t().botao_esquerdo, rect.left() + 12.0),
+        (crate::idioma::t().botao_direito, meio + 12.0),
     ] {
         pintor.text(
             pos2(x, rect.bottom() - 14.0),

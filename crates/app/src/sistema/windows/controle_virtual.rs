@@ -9,11 +9,12 @@
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use ds_hid::Controle;
 use ds_nucleo::Transporte;
@@ -25,6 +26,7 @@ use ds_virtual::xbox360::{self, Xbox360};
 use crate::controle_virtual::{
     Escondidos, Painel, ParaJogos, Situacao, do_bluetooth, porta_da_saida, recurso_para_usb,
 };
+use crate::idioma::{com, t};
 
 /// Não abre janela de console para as ferramentas.
 const SEM_JANELA: u32 = 0x0800_0000;
@@ -72,32 +74,69 @@ fn hidhide() -> Option<PathBuf> {
 /// Falta o usbip-win2 ou o HidHide.
 pub fn ferramentas_instaladas() -> Result<(), String> {
     if usbip().is_none() {
-        return Err("o usbip-win2 não está instalado".to_owned());
+        return Err(t().sem_usbip.to_owned());
     }
     if hidhide().is_none() {
-        return Err("o HidHide não está instalado".to_owned());
+        return Err(t().sem_hidhide.to_owned());
     }
     Ok(())
 }
 
+/// Quanto esperar por uma ferramenta antes de desistir dela.
+const PRAZO_DA_FERRAMENTA: Duration = Duration::from_secs(10);
+/// Quanto esperar pelo `usbip.exe detach`. Ele às vezes não volta (issue 61),
+/// e fechar o servidor logo depois já desanexa.
+const PRAZO_PARA_DESANEXAR: Duration = Duration::from_secs(3);
+/// De quanto em quanto olhar se a ferramenta acabou.
+const PASSO_DA_ESPERA: Duration = Duration::from_millis(20);
+
 /// Roda uma ferramenta e devolve a saída. Falha com a mensagem dela.
 fn rodar(programa: &PathBuf, argumentos: &[&str]) -> Result<String, String> {
-    let saida = Command::new(programa)
+    rodar_ate(programa, argumentos, PRAZO_DA_FERRAMENTA)
+}
+
+/// Como [`rodar`], com o prazo dado. A ferramenta que não volta no prazo é
+/// encerrada: sem isso, quem espera por ela ficava preso para sempre, e com
+/// ele o aplicativo inteiro na hora de sair (issue 61).
+fn rodar_ate(programa: &PathBuf, argumentos: &[&str], prazo: Duration) -> Result<String, String> {
+    let nome = programa
+        .file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    let mut filho = Command::new(programa)
         .args(argumentos)
         .creation_flags(SEM_JANELA)
-        .output()
-        .map_err(|e| format!("{} não abriu: {e}", programa.display()))?;
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| com(t().erro_nao_abriu, &[&programa.display(), &e]))?;
+    let limite = Instant::now() + prazo;
+    let mut estourou = false;
+    loop {
+        match filho.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() < limite => thread::sleep(PASSO_DA_ESPERA),
+            Ok(None) | Err(_) => {
+                estourou = true;
+                let _ = filho.kill();
+                break;
+            }
+        }
+    }
+    let saida = filho
+        .wait_with_output()
+        .map_err(|e| com(t().erro_nao_respondeu, &[&nome, &e]))?;
+    if estourou {
+        return Err(com(t().erro_nao_respondeu_a_tempo, &[&nome]));
+    }
     let texto = String::from_utf8_lossy(&saida.stdout).into_owned();
     if saida.status.success() {
         Ok(texto)
     } else {
         let erro = String::from_utf8_lossy(&saida.stderr);
-        let nome = programa
-            .file_name()
-            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-        Err(format!(
-            "{nome} falhou: {}",
-            erro.trim().lines().last().unwrap_or(texto.trim())
+        Err(com(
+            t().erro_falhou,
+            &[&nome, &erro.trim().lines().last().unwrap_or(texto.trim())],
         ))
     }
 }
@@ -113,7 +152,7 @@ fn instancias_do_controle_real() -> Result<Vec<String>, String> {
         .args(["-NoProfile", "-NonInteractive", "-Command", roteiro])
         .creation_flags(SEM_JANELA)
         .output()
-        .map_err(|e| format!("o PowerShell não abriu: {e}"))?;
+        .map_err(|e| com(t().erro_powershell, &[&e]))?;
     let texto = String::from_utf8_lossy(&saida.stdout);
     // Cada id do Bluetooth vem seguido da linha do pai; o pai do HID é o
     // serviço do Bluetooth do mesmo controle.
@@ -148,13 +187,13 @@ fn guardar(escondidos: &Escondidos) {
 
 /// Esconde o controle real dos outros programas e libera este.
 fn esconder(escondidos: &Mutex<Escondidos>) -> Result<(), String> {
-    let programa = hidhide().ok_or("o HidHide não está instalado")?;
+    let programa = hidhide().ok_or(t().sem_hidhide)?;
     let ids = instancias_do_controle_real()?;
     if ids.is_empty() {
-        return Err("o DualSense pelo Bluetooth não foi achado para esconder".to_owned());
+        return Err(t().erro_sem_dualsense.to_owned());
     }
     let eu = std::env::current_exe()
-        .map_err(|e| format!("o caminho do aplicativo não foi lido: {e}"))?
+        .map_err(|e| com(t().erro_caminho_do_aplicativo, &[&e]))?
         .to_string_lossy()
         .into_owned();
     rodar(&programa, &["--app-reg", &eu])?;
@@ -223,7 +262,7 @@ fn servir<A: AparelhoVirtual + Send + 'static>(
     parar: Arc<AtomicBool>,
 ) -> Result<(), String> {
     let escuta = TcpListener::bind((Ipv4Addr::LOCALHOST, PORTA_PADRAO))
-        .map_err(|e| format!("a porta {PORTA_PADRAO} do USB/IP está ocupada: {e}"))?;
+        .map_err(|e| com(t().erro_porta_ocupada, &[&PORTA_PADRAO, &e]))?;
     thread::Builder::new()
         .name("dsr usb/ip".to_owned())
         .spawn(move || {
@@ -231,7 +270,7 @@ fn servir<A: AparelhoVirtual + Send + 'static>(
             let _ = servidor::servir(&escuta, &mut aparelho, continuar);
         })
         .map(|_| ())
-        .map_err(|e| format!("o servidor USB/IP não começou: {e}"))
+        .map_err(|e| com(t().erro_servidor_usbip, &[&e]))
 }
 
 impl Virtual {
@@ -246,7 +285,7 @@ impl Virtual {
         ferramentas_instaladas()?;
         let parar = Arc::new(AtomicBool::new(false));
         let (painel, busid) = match tipo {
-            ParaJogos::Nenhum => return Err("nenhum controle pedido".to_owned()),
+            ParaJogos::Nenhum => return Err(t().erro_nenhum_controle.to_owned()),
             ParaJogos::Xbox360 => {
                 let (aparelho, painel) = Xbox360::novo();
                 servir(aparelho, Arc::clone(&parar))?;
@@ -269,7 +308,7 @@ impl Virtual {
                     anexar(busid, &porta_da_linha).and_then(|()| esconder(&escondidos_da_linha));
                 let _ = envia.send(feito);
             })
-            .map_err(|e| format!("a anexação não começou: {e}"))?;
+            .map_err(|e| com(t().erro_anexacao, &[&e]))?;
         Ok(Self {
             tipo,
             painel,
@@ -313,7 +352,7 @@ impl Virtual {
 /// usbip-win2 não tenta de novo quando a conexão cai: fechar o servidor
 /// já desanexa.
 fn anexar(busid: &str, porta: &Mutex<Option<u32>>) -> Result<(), String> {
-    let programa = usbip().ok_or("o usbip-win2 não está instalado")?;
+    let programa = usbip().ok_or(t().sem_usbip)?;
     let saida = rodar(
         &programa,
         &["attach", "-r", "127.0.0.1", "-b", busid, "--once", "-t"],
@@ -328,7 +367,11 @@ impl Drop for Virtual {
             usbip(),
             *self.porta.lock().unwrap_or_else(PoisonError::into_inner),
         ) {
-            let _ = rodar(&programa, &["detach", "-p", &porta.to_string()]);
+            let _ = rodar_ate(
+                &programa,
+                &["detach", "-p", &porta.to_string()],
+                PRAZO_PARA_DESANEXAR,
+            );
         }
         self.parar.store(true, Ordering::Relaxed);
         // Destrava a espera por conexão, se não houver nenhuma.

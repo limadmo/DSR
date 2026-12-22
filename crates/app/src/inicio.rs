@@ -23,6 +23,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::idioma::{com, t};
 use crate::sistema::inicio as sistema;
 
 /// Arquivo que marca que o padrão "ligado" já foi aplicado uma vez.
@@ -91,8 +92,7 @@ pub(crate) fn trazer_com(
     // A pasta só vem se a nova ainda não existe: depois da primeira abertura
     // com o nome novo, vale o que estiver nela.
     let pasta = if pasta_antiga.is_dir() && !pasta_nova.exists() {
-        fs::rename(pasta_antiga, pasta_nova)
-            .map_err(|e| format!("pasta de configuração do nome antigo: {e}"))
+        fs::rename(pasta_antiga, pasta_nova).map_err(|e| com(t().erro_pasta_antiga, &[&e]))
     } else {
         Ok(())
     };
@@ -113,10 +113,10 @@ pub(crate) fn preparar_com(
     if !marca.exists() {
         sistema::ligar(lugar, programa)?;
         if let Some(pasta) = marca.parent() {
-            fs::create_dir_all(pasta).map_err(|e| format!("pasta de configuração: {e}"))?;
+            fs::create_dir_all(pasta).map_err(|e| com(t().erro_pasta, &[&e]))?;
         }
         fs::write(marca, "ligado na primeira abertura\n")
-            .map_err(|e| format!("pasta de configuração: {e}"))?;
+            .map_err(|e| com(t().erro_pasta, &[&e]))?;
         return Ok(true);
     }
     let ligado = sistema::ligado(lugar)?;
@@ -128,20 +128,19 @@ pub(crate) fn preparar_com(
 
 /// Caminho deste programa, como texto.
 fn programa() -> Result<String, String> {
-    let caminho = std::env::current_exe().map_err(|e| format!("caminho do programa: {e}"))?;
+    let caminho = std::env::current_exe().map_err(|e| com(t().erro_caminho_do_programa, &[&e]))?;
     caminho
         .to_str()
         .map(str::to_owned)
-        .ok_or_else(|| "o caminho do programa não é texto válido".to_owned())
+        .ok_or_else(|| t().erro_caminho_invalido.to_owned())
 }
 
 /// Pasta onde o aplicativo guarda o que é dele.
 pub(crate) fn pasta_de_configuracao() -> Result<PathBuf, String> {
-    sistema::pasta_de_configuracao()
-        .ok_or_else(|| "não achei a pasta de configuração do usuário".to_owned())
+    sistema::pasta_de_configuracao().ok_or_else(|| t().erro_pasta_de_configuracao.to_owned())
 }
 
 /// Onde fica a entrada no sistema.
 fn lugar() -> Result<sistema::Lugar, String> {
-    sistema::lugar().ok_or_else(|| "não achei a pasta do usuário".to_owned())
+    sistema::lugar().ok_or_else(|| t().erro_pasta_do_usuario.to_owned())
 }

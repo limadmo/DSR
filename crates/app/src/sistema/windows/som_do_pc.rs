@@ -23,6 +23,7 @@ use ds_nucleo::som::{
     AMOSTRAS_POR_QUADRO, AMOSTRAS_POR_SEGUNDO, BITS_POR_SEGUNDO, BYTES_DO_QUADRO, CANAIS,
 };
 
+use crate::idioma::{com, t};
 use crate::som_do_pc::{
     Fila, LIMIAR_DE_SILENCIO, Parada, QUADROS_ADIANTADOS, QUADROS_ATE_DORMIR, Ritmo, ganho, pico,
 };
@@ -56,10 +57,10 @@ struct Captura {
 
 impl Captura {
     fn abrir() -> Result<Self, String> {
-        let (dispositivo, id) = saida_padrao().ok_or("o sistema não tem saída de som padrão")?;
+        let (dispositivo, id) = saida_padrao().ok_or(t().erro_sem_saida)?;
         let suportada = dispositivo
             .default_output_config()
-            .map_err(|e| format!("o formato da saída de som não foi lido: {e}"))?;
+            .map_err(|e| com(t().erro_formato, &[&e]))?;
         let fila = Arc::new(Mutex::new(Fila::nova(suportada.sample_rate())));
         let erro = Arc::new(Mutex::new(None));
         let config = suportada.config();
@@ -67,11 +68,11 @@ impl Captura {
             SampleFormat::F32 => abrir_em::<f32>(&dispositivo, config, &fila, &erro),
             SampleFormat::I16 => abrir_em::<i16>(&dispositivo, config, &fila, &erro),
             SampleFormat::I32 => abrir_em::<i32>(&dispositivo, config, &fila, &erro),
-            outro => Err(format!("amostras {outro} na saída de som não são tratadas")),
+            outro => Err(com(t().erro_amostras, &[&outro])),
         }?;
         fluxo
             .play()
-            .map_err(|e| format!("a captura do som do PC não começou: {e}"))?;
+            .map_err(|e| com(t().erro_captura_nao_comecou, &[&e]))?;
         Ok(Self {
             _fluxo: fluxo,
             fila,
@@ -113,18 +114,18 @@ where
                         return;
                     }
                     ErrorKind::StreamInvalidated => Parada::Reabrir,
-                    _ => Parada::Falha(format!("a captura do som do PC parou: {e}")),
+                    _ => Parada::Falha(com(t().erro_captura_parou, &[&e])),
                 };
                 travar(&erro).get_or_insert(parada);
             },
             Some(ESPERA_PARA_ABRIR),
         )
-        .map_err(|e| format!("a captura do som do PC não abriu: {e}"))
+        .map_err(|e| com(t().erro_captura_nao_abriu, &[&e]))
 }
 
 /// O compressor, com os ajustes que o controle aceita (issue 29).
 fn codificador() -> Result<Encoder, String> {
-    let erro = |e: opus::Error| format!("o Opus recusou um ajuste: {e}");
+    let erro = |e: opus::Error| com(t().erro_opus_ajuste, &[&e]);
     let mut codificador = Encoder::new(
         AMOSTRAS_POR_SEGUNDO,
         Channels::Stereo,
@@ -302,12 +303,13 @@ impl Transmissao {
         let escritos = self
             .codificador
             .encode(&valores, &mut som)
-            .map_err(|e| Parada::Falha(format!("o Opus não comprimiu o quadro: {e}")))?;
+            .map_err(|e| Parada::Falha(com(t().erro_opus_quadro, &[&e])))?;
         if escritos == BYTES_DO_QUADRO {
             Ok(som)
         } else {
-            Err(Parada::Falha(format!(
-                "o Opus devolveu {escritos} bytes; o controle espera {BYTES_DO_QUADRO}"
+            Err(Parada::Falha(com(
+                t().erro_opus_bytes,
+                &[&escritos, &BYTES_DO_QUADRO],
             )))
         }
     }
@@ -328,7 +330,7 @@ impl Escuta {
     pub fn nova() -> Result<Self, String> {
         Ok(Self {
             decodificador: Decoder::new(VOZ_POR_SEGUNDO, Channels::Mono)
-                .map_err(|e| format!("o Opus não criou o decodificador: {e}"))?,
+                .map_err(|e| com(t().erro_opus_decodificador, &[&e]))?,
             amostras: [0; AMOSTRAS_POR_PACOTE],
         })
     }

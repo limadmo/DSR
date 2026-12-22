@@ -613,19 +613,19 @@ fn gatilhos(k: &Pincel<'_>, cena: &Cena<'_>) {
         let caixa = Rect::from_min_max(k.m.p(pos2(x0, 8.0)), k.m.p(pos2(x0 + 120.0, 30.0)));
         let raio = CornerRadius::same(k.m.d(11.0).round().clamp(0.0, 255.0) as u8);
         k.pintor.rect_filled(caixa, raio, k.p.tecla);
+        k.pintor
+            .rect_stroke(caixa, raio, Stroke::new(1.0, k.p.borda), StrokeKind::Inside);
         if fracao > 0.01 {
-            let cheio = Rect::from_min_max(
+            // A barra cheia, cortada na largura do curso: sólida do começo
+            // ao fim. Um retângulo arredondado mais estreito que os cantos
+            // virava uma bolha no aperto leve.
+            let corte = Rect::from_min_max(
                 caixa.min,
                 pos2(lerp(caixa.left()..=caixa.right(), fracao), caixa.bottom()),
             );
-            tema::brilho(
-                &k.pintor,
-                cheio.center(),
-                k.m.d(70.0),
-                k.p.destaque,
-                0.35 * fracao,
-            );
-            k.pintor.rect_filled(cheio, raio, k.p.destaque);
+            k.pintor
+                .with_clip_rect(corte.intersect(k.pintor.clip_rect()))
+                .rect_filled(caixa, raio, k.p.destaque);
         }
         k.pintor.text(
             caixa.center(),

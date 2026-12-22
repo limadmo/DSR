@@ -24,12 +24,13 @@ impl TipoDeEfeito {
     pub const TODOS: [Self; 4] = [Self::Livre, Self::Resistencia, Self::Arma, Self::Vibracao];
 
     /// Nome na tela.
-    pub const fn nome(self) -> &'static str {
+    pub fn nome(self) -> &'static str {
+        let t = crate::idioma::t();
         match self {
-            Self::Livre => "Livre",
-            Self::Resistencia => "Resistência",
-            Self::Arma => "Arma",
-            Self::Vibracao => "Vibração",
+            Self::Livre => t.gatilho_livre,
+            Self::Resistencia => t.gatilho_resistencia,
+            Self::Arma => t.gatilho_arma,
+            Self::Vibracao => t.gatilho_vibracao,
         }
     }
 }

@@ -31,6 +31,7 @@ use ds_nucleo::entrada::{Entrada, TAMANHO_USB, interpretar};
 
 use crate::controle_virtual::Situacao as SituacaoDoVirtual;
 use crate::guardados::Guardados;
+use crate::idioma::{com, t};
 use crate::sensores::{Leitura, Movimento};
 use crate::servico::{Aparelho, Conexao, Estado, Mudanca, SituacaoDoSom};
 
@@ -147,16 +148,13 @@ pub enum Erro {
 
 impl fmt::Display for Erro {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let t = t();
         match self {
-            Self::Curta => write!(f, "a mensagem veio pela metade"),
-            Self::Sobra => write!(f, "a mensagem veio com bytes a mais"),
-            Self::Desconhecida(tipo) => write!(f, "mensagem desconhecida ({tipo})"),
-            Self::Invalida(campo) => write!(f, "valor inválido em {campo}"),
-            Self::OutraVersao(versao) => write!(
-                f,
-                "o DSR que está rodando é de outra versão (canal {versao}, e este fala {VERSAO}): \
-                 saia pelo ícone da bandeja e abra de novo"
-            ),
+            Self::Curta => f.write_str(t.erro_msg_curta),
+            Self::Sobra => f.write_str(t.erro_msg_sobra),
+            Self::Desconhecida(tipo) => f.write_str(&com(t.erro_msg_desconhecida, &[tipo])),
+            Self::Invalida(campo) => f.write_str(&com(t.erro_msg_invalida, &[campo])),
+            Self::OutraVersao(versao) => f.write_str(&com(t.erro_outra_versao, &[versao, &VERSAO])),
         }
     }
 }
