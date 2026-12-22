@@ -180,7 +180,8 @@ impl Guardados {
 
     /// O arquivo em texto.
     pub fn para_texto(&self) -> String {
-        let t = t();
+        // O arquivo é todo em inglês, seja qual for o idioma da tela.
+        let t = Idioma::Ingles.textos();
         let mut linhas = vec![
             format!("; {}", t.arquivo_comentario_1),
             format!("; {}", t.arquivo_comentario_2),
