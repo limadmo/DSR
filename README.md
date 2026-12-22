@@ -10,7 +10,7 @@ O DualSense tem luz, gatilhos que resistem ao dedo, touchpad, giroscópio, alto-
 
 Feito em Rust, para Windows, Linux e macOS.
 
-> **Estado:** em desenvolvimento, ainda sem instalador. Só o Windows foi testado, com um DualSense pelo Bluetooth. Linux e macOS ainda não têm versão própria (#7 e #8).
+> **Estado:** testado com um DualSense de verdade. Ainda não há instalador: por enquanto é preciso compilar.
 
 ## O que ele faz
 
@@ -59,7 +59,7 @@ E mais:
 - **Vibração de teste** no lado esquerdo, no direito ou nos dois.
 - **Bateria**, versão do firmware e tipo de conexão sempre à vista.
 - **Pelo cabo:** mudo do microfone, saída de som (fone, alto-falante ou os dois) e volumes.
-- **Fica na bandeja do sistema**, pode abrir junto com o Windows e guarda os seus ajustes.
+- **Fica na bandeja do sistema**, pode abrir junto com o sistema e guarda os seus ajustes.
 
 ### Cinco temas
 
@@ -99,6 +99,7 @@ O aplicativo faz a ponte com o controle real pelo Bluetooth e devolve a ele a vi
 - O controle não aparece como saída de som no Windows: é o aplicativo que copia o som para ele, com um pequeno atraso.
 - O botão PS não age como o botão Xbox (#18).
 - Os testes pelo cabo USB estão suspensos neste projeto (#14).
+- No Linux e no macOS falta o teste com o controle, e ainda não há o som do PC no controle, o medidor de voz nem o controle para os jogos (#7 e #8).
 
 ## Cuidados conhecidos
 
