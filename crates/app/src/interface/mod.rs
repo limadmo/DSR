@@ -749,7 +749,7 @@ impl Aplicativo {
                         }
                         foco_na_barra |= resposta.has_focus();
                         if resposta.clicked() {
-                            entrar = Some(pagina);
+                            entrar = Some((pagina, resposta.id));
                         } else if resposta.has_focus() && self.pagina != pagina {
                             mostrar = Some((pagina, resposta.id));
                         }
@@ -761,10 +761,14 @@ impl Aplicativo {
         if ui.ctx().memory(|memoria| memoria.focused()).is_some() {
             self.foco_na_barra = foco_na_barra;
         }
-        if let Some(pagina) = entrar {
+        if let Some((pagina, item)) = entrar {
             // Escolher o item entra na tela: o foco vai para o começo dela.
+            // O item escolhido passa a ser o da tela aberta já neste quadro: numa
+            // tela sem nada para focar (o Início), o foco volta para ele. Com o
+            // item da tela anterior, o foco pousava lá e a tela voltava sozinha.
             self.historico.clear();
             self.trocar(ui.ctx(), pagina, Foco::Primeiro);
+            self.item_da_lateral = Some(item);
         } else if let Some((pagina, item)) = mostrar {
             // O foco só pousou no item: a tela aparece, e o foco fica aqui.
             self.historico.clear();
