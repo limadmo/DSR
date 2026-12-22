@@ -135,12 +135,15 @@ Sem opção nenhuma, ele abre direto na bandeja do sistema. Opções:
 | Opção | O que faz |
 |---|---|
 | `--janela` | Abre com a janela à vista. |
-| `--pagina=<nome>` | Abre numa tela, pelo nome que aparece na barra: `Início`, `Luz`, `Gatilhos`, `Som`, `Touchpad`, `Testar`, `Jogos`, `Aparência`, `Sistema`, `Sobre`. |
-| `--tema=<nome>` | Usa um tema nesta abertura, pelo nome que aparece na tela Aparência (por exemplo, `--tema=Escuro`). |
+| `--pagina=<nome>` | Abre numa tela, pelo nome que aparece na barra, em qualquer um dos idiomas: `Início`, `Luz`, `Gatilhos`, `Som`, `Touchpad`, `Testar`, `Jogos`, `Aparência`, `Sistema`, `Sobre`. |
+| `--tema=<nome>` | Usa um tema nesta abertura, pelo nome que aparece na tela Aparência (por exemplo, `--tema=Escuro` ou `--tema=Dark`). |
+| `--idioma=<código>` | Usa um idioma nesta abertura, `en` ou `pt`, por cima da escolha guardada. |
 | `--demonstracao` | Usa um controle imaginário; nada do sistema é tocado. |
 | `--sair` | Fecha a cópia que já está aberta. |
 
-Os ajustes ficam em `ajustes.txt`, na pasta de configuração do usuário (`%APPDATA%\DSR` no Windows).
+Os ajustes ficam em `config.ini`, na pasta de configuração do usuário (`%APPDATA%\DSR` no Windows). Quem já tinha o `ajustes.txt` de versões anteriores não perde nada: na primeira vez o aplicativo lê o arquivo antigo, grava o `config.ini`, confere que ele ficou igual e só então apaga o antigo.
+
+A interface sai em inglês ou em português, e a escolha fica na tela Sistema, guardada no `config.ini` (`language`, em `[app]`). Sem escolha, vale o automático: o aplicativo segue o idioma do sistema e, se não tem esse idioma, usa o inglês. Idioma novo no código aparece sozinho na lista.
 
 ## Para quem desenvolve
 
@@ -156,6 +159,14 @@ Os ajustes ficam em `ajustes.txt`, na pasta de configuração do usuário (`%APP
 | `crates/sonda` (`ds-sonda`) | Programa de teste que confere o núcleo contra um controle real. |
 
 As decisões de arquitetura estão em `CLAUDE.md` e nas issues do repositório.
+
+### Textos e idiomas
+
+Todo texto que a pessoa lê fica em `crates/app/src/idioma/`: a lista dos textos em `textos.rs` e um arquivo por idioma (`en.rs`, `pt.rs`). O código pede o texto com `t()`, e nenhum texto de tela vai escrito direto na página. Texto que falte num idioma não compila.
+
+Para pôr um idioma novo: um arquivo com os textos, um valor em `Idioma` (com o código, o nome e os textos) e a entrada em `Idioma::TODOS`. A lista da tela Sistema, a detecção pelo sistema e o valor do `config.ini` saem dessa lista.
+
+O `config.ini` é todo em inglês, seja qual for o idioma da tela.
 
 ### Sonda
 

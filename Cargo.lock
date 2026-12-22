@@ -919,6 +919,7 @@ dependencies = [
  "eframe",
  "enigo",
  "opus",
+ "sys-locale",
  "tray-icon",
  "windows-registry",
  "winit",

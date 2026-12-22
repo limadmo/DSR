@@ -24,6 +24,8 @@
 
 use std::fmt;
 
+use crate::idioma::{com, t};
+
 /// Que controle os jogos veem.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ParaJogos {
@@ -44,11 +46,12 @@ impl ParaJogos {
 
     /// Nome na tela.
     #[must_use]
-    pub const fn nome(self) -> &'static str {
+    pub fn nome(self) -> &'static str {
+        let t = t();
         match self {
-            Self::Nenhum => "Nenhum",
-            Self::Xbox360 => "Controle Xbox",
-            Self::DualSense => "DualSense de cabo",
+            Self::Nenhum => t.nenhum,
+            Self::Xbox360 => t.controle_de_xbox,
+            Self::DualSense => t.dualsense_de_cabo,
         }
     }
 
@@ -56,16 +59,22 @@ impl ParaJogos {
     #[must_use]
     pub const fn chave(self) -> &'static str {
         match self {
-            Self::Nenhum => "nenhum",
+            Self::Nenhum => "none",
             Self::Xbox360 => "xbox360",
             Self::DualSense => "dualsense",
         }
     }
 
-    /// Lê o nome do arquivo de ajustes.
+    /// Lê o nome do arquivo de ajustes. Aceita também o `nenhum` do
+    /// `ajustes.txt` de antes (issue 62).
     #[must_use]
     pub fn da_chave(chave: &str) -> Option<Self> {
-        Self::TODOS.into_iter().find(|t| t.chave() == chave)
+        if chave.eq_ignore_ascii_case("nenhum") {
+            return Some(Self::Nenhum);
+        }
+        Self::TODOS
+            .into_iter()
+            .find(|tipo| tipo.chave().eq_ignore_ascii_case(chave))
     }
 }
 
@@ -86,12 +95,15 @@ pub enum Situacao {
 
 impl fmt::Display for Situacao {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let t = t();
         match self {
-            Self::Desligado => write!(f, "Desligado"),
-            Self::Ligando => write!(f, "Ligando…"),
-            Self::Ligado(Some(lugar)) => write!(f, "Ligado, jogador {}", lugar + 1),
-            Self::Ligado(None) => write!(f, "Ligado"),
-            Self::Falhou(motivo) => write!(f, "Não funcionou: {motivo}"),
+            Self::Desligado => f.write_str(t.desligado),
+            Self::Ligando => f.write_str(t.virtual_ligando),
+            Self::Ligado(Some(lugar)) => {
+                f.write_str(&com(t.virtual_ligado_jogador, &[&(lugar + 1)]))
+            }
+            Self::Ligado(None) => f.write_str(t.ligado),
+            Self::Falhou(motivo) => f.write_str(&com(t.virtual_falhou, &[motivo])),
         }
     }
 }
@@ -243,9 +255,11 @@ mod testes {
 
     #[test]
     fn as_chaves_do_arquivo_de_ajustes_voltam() {
-        for t in ParaJogos::TODOS {
-            assert_eq!(ParaJogos::da_chave(t.chave()), Some(t));
+        for tipo in ParaJogos::TODOS {
+            assert_eq!(ParaJogos::da_chave(tipo.chave()), Some(tipo));
         }
         assert_eq!(ParaJogos::da_chave("outro"), None);
+        // O nome do `ajustes.txt` de antes.
+        assert_eq!(ParaJogos::da_chave("nenhum"), Some(ParaJogos::Nenhum));
     }
 }

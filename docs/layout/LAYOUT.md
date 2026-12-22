@@ -10,6 +10,7 @@ Organização final de 21/12/2026, pedida pelo dono depois de testar duas outras
 - A tela aparece à direita quando o foco pousa no item. ✕ ou a seta para a direita entram nela; ○ volta para a barra, e ○ na barra vai ao Início.
 - Nenhuma tela leva a outra. O Início mostra o controle parado, com L2 e R2 em barra, e um resumo do que está valendo.
 - O Menu rápido (□) fica com mouse, microfone e janela. Os botões da janela também ficam em Sistema.
+- Sistema começa pela escolha do idioma: Automático, que segue o sistema, e cada idioma do aplicativo, com o nome escrito nele mesmo (issue 62). Os protótipos desta pasta estão só em português.
 
 Teclado na tela: saiu de vez do projeto (dono, 21/12/2026, no teste no Windows). O aplicativo não tem essa tela, e o protótipo dela também saiu do repositório.
 
