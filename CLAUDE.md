@@ -29,7 +29,7 @@ Cada decisão está na issue indicada. Não mude nenhuma sem perguntar.
 ## Desenvolvimento e teste são locais (dono, 08/12/2026)
 
 - Tudo é desenvolvido e testado na máquina, antes de qualquer commit.
-- **Não use o CI do GitHub.** A cota de Actions está estourada. Não crie arquivo em `.github/workflows` nem dependa de verificação remota.
+- **Não use o CI do GitHub.** Não crie arquivo em `.github/workflows` nem dependa de verificação remota.
 - A verificação de cada mudança é rodada à mão e o resultado vai na issue:
 
 ```
@@ -40,13 +40,6 @@ cargo build -p ds-nucleo --target thumbv7em-none-eabihf
 ```
 
 A última linha prova que o núcleo compila sem biblioteca padrão.
-
-## Subagentes (dono, 08/12/2026; última troca em 12/12/2026)
-
-- A sessão principal orquestra; o trabalho paralelo vai para subagentes em Fable 5.2, esforço alto. Histórico: Opus 5.5 extra-alto em 08/12/2026; Fable 5.2 extra-alto por algumas horas em 09/12/2026; Opus 5.5 médio de 09/12/2026 a 12/12/2026; vale a última.
-- Título de cada subagente: `(Fable 5.2) (Alto) - <tarefa>`.
-- Cada subagente escreve só nos arquivos da sua tarefa. Arquivos compartilhados (`Cargo.toml`, `lib.rs`, `CLAUDE.md`) ficam com a sessão principal.
-- Subagente não commita, não abre issue e não instala nada.
 
 ## Ambiente de build no Windows
 
@@ -65,7 +58,7 @@ A última linha prova que o núcleo compila sem biblioteca padrão.
 
 O projeto é conduzido pelo GitHub (decisão do dono, 08/12/2026):
 
-- Repositório: `limadmo/DSR` (privado).
+- Repositório: `limadmo/DSR` (público).
 - Project: "DSR", número 3 do usuário `limadmo` — https://github.com/users/limadmo/projects/3
 
 ## Regra: tudo é catalogado no Project
