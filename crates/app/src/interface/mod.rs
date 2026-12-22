@@ -1467,7 +1467,16 @@ impl eframe::App for Aplicativo {
                 }
             });
         self.conferir_o_foco(ui.ctx());
-        anel_do_foco(ui.ctx(), centro.response.rect, p.destaque);
+        // Na barra da esquerda o anel vale dentro dela; na tela, dentro da
+        // área das páginas, sem passar por cima das faixas.
+        let area = if self.foco_na_barra {
+            let mut barra = egui::Rect::EVERYTHING;
+            barra.max.x = self.borda_da_lateral;
+            barra
+        } else {
+            centro.response.rect
+        };
+        anel_do_foco(ui.ctx(), area, p.destaque);
     }
 
     /// As teclas do controle que andam e escolhem entram como teclas do
