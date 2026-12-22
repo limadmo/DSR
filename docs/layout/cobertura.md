@@ -8,7 +8,7 @@ Leitura estática de `c5f5cf8`, em `crates/app/src/interface/paginas.rs`. A colu
 | Luz | Cor, brilho, efeito e LEDs de jogador | Mudar cor e brilho e conferir o resumo em Controle. |
 | Gatilhos | Efeitos independentes, curso ao vivo e liberação conjunta | Ajustar só L2, conferir R2 intacto e soltar ambos. |
 | Touchpad | Mouse, sensibilidade, gestos e área ao vivo | Ativar o mouse e conferir o resumo sem mover o ponteiro real. |
-| Sensores | Inclinação, gráficos de giro e aceleração, ajuste de zero | Simular repouso, zerar e inclinar em um eixo. |
+| Testar (movimento) | Inclinação, gráficos de giro e aceleração, ajuste de zero | Simular repouso, zerar e inclinar em um eixo. |
 | Áudio | Mudo, saídas e volumes. Medidor de voz e cópia do som do PC no Windows | Simular mudo e verificar a barra parada e o aviso. |
 | Temas | Escolha visual e acompanhamento do sistema | Alternar claro e escuro e conferir a legibilidade dos estados. |
 | Configurações | Inicialização, bandeja, ajustes salvos e controle virtual experimental por Bluetooth | Mostrar dependências e distinguir preferências simuladas das alterações no sistema. |

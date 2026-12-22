@@ -34,9 +34,9 @@ Feito em Rust, para Windows, Linux e macOS.
       Mover, clicar e rolar com dois dedos, com sensibilidade e aceleração. Vale para o sistema todo.
     </td>
     <td width="50%" valign="top">
-      <img src="docs/imagens/sensores.png" alt="Aba Sensores"><br>
-      <b>Sensores</b><br>
-      Giroscópio, acelerômetro e inclinação ao vivo, com gráfico e calibração.
+      <img src="docs/imagens/controle.png" alt="Tela Testar"><br>
+      <b>Testar</b><br>
+      As teclas, a vibração, o giroscópio, o acelerômetro e a inclinação ao vivo, com gráfico e calibração, numa tela só.
     </td>
   </tr>
   <tr>
@@ -135,7 +135,7 @@ Sem opção nenhuma, ele abre direto na bandeja do sistema. Opções:
 | Opção | O que faz |
 |---|---|
 | `--janela` | Abre com a janela à vista. |
-| `--pagina=<nome>` | Abre numa aba: `Controle`, `Luz`, `Gatilhos`, `Touchpad`, `Sensores`, `Áudio`, `Temas`, `Configurações`, `Sobre`. |
+| `--pagina=<nome>` | Abre numa tela, pelo nome que aparece na barra: `Início`, `Luz`, `Gatilhos`, `Som`, `Touchpad`, `Testar`, `Jogos`, `Aparência`, `Sistema`, `Sobre`. |
 | `--tema=<nome>` | Usa um tema nesta abertura, pelo nome da aba Temas (por exemplo, `--tema=Escuro`). |
 | `--demonstracao` | Usa um controle imaginário; nada do sistema é tocado. |
 | `--sair` | Fecha a cópia que já está aberta. |

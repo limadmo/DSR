@@ -11,7 +11,7 @@ Organização final de 21/12/2026, pedida pelo dono depois de testar duas outras
 - Nenhuma tela leva a outra. O Início mostra o controle parado, com L2 e R2 em barra, e um resumo do que está valendo.
 - O Menu rápido (□) fica com mouse, microfone e janela. Os botões da janela também ficam em Sistema.
 
-Teclado na tela: saiu de vez do projeto (dono, 21/12/2026, no teste no Windows). O aplicativo não tem mais essa tela. O protótipo teclas.html e a captura dele ficam só como registro do que foi estudado e não devem ser implementados.
+Teclado na tela: saiu de vez do projeto (dono, 21/12/2026, no teste no Windows). O aplicativo não tem essa tela, e o protótipo dela também saiu do repositório.
 
 Padrão para voltar aos ajustes de fábrica (dono, 21/12/2026): toda tela de ajuste que tem um padrão mostra o botão "Restaurar o padrão" no alto, à direita do título, apagado enquanto a tela já está no padrão. Vale hoje para Luz e Gatilhos. Nada de botão com outro nome ou em outro lugar para a mesma coisa.
 
@@ -38,14 +38,12 @@ Abra inicio.html no navegador a partir da pasta local. Cada HTML abre diretament
 |---|---|---|---|
 | [inicio.html](inicio.html) | Central do controle | Usar o PC como primeira ação | [PNG](imagens/inicio.png) |
 | [mouse.html](mouse.html) | Touchpad | Testar ponteiro sem alterar o Windows | [PNG](imagens/mouse.png) |
-| [teclas.html](teclas.html) | Teclado na TV (fora do projeto desde 21/12/2026) | Compor texto localmente | [PNG](imagens/teclas.png) |
 | [atalhos.html](atalhos.html) | Menu rápido | Recuperar mouse e áudio durante um jogo | [PNG](imagens/atalhos.png) |
 | [jogos.html](jogos.html) | Jogos | Escolher o dispositivo exposto ao jogo | [PNG](imagens/jogos.png) |
-| [controle.html](controle.html) | Controle | Inspecionar entradas e testar vibração | [PNG](imagens/controle.png) |
+| [controle.html](controle.html) | Testar | Inspecionar entradas, o movimento e testar a vibração | [PNG](imagens/controle.png) |
 | [ajustes.html](ajustes.html) | Controle (menu) | As telas do que se ajusta no controle | [PNG](imagens/ajustes.png) |
 | [luz.html](luz.html) | Luz | Cor, brilho, efeito e LEDs | [PNG](imagens/luz.png) |
 | [gatilhos.html](gatilhos.html) | Gatilhos | Regular cada lado e liberar os dois | [PNG](imagens/gatilhos.png) |
-| [sensores.html](sensores.html) | Sensores | Interpretar movimento e calibrar | [PNG](imagens/sensores.png) |
 | [audio.html](audio.html) | Áudio | Separar saída, cópia do PC e microfone | [PNG](imagens/audio.png) |
 | [temas.html](temas.html) | Aparência | Automático, Expandido ou Compacto (antes Automático, TV e Mesa; nomes do dono, 21/12/2026), mais cinco opções de cor | [PNG](imagens/temas.png) |
 | [sistema.html](sistema.html) | Configurações | Inicialização, bandeja e preferências | [PNG](imagens/sistema.png) |
