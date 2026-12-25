@@ -70,6 +70,7 @@ Nada é feito sem estar no Project. Vale para tarefa, defeito, ideia, pesquisa e
 - Mantenha o campo Status em dia: `Todo` ao catalogar, `In Progress` ao começar, `Done` ao concluir.
 - Todo pull request cita a issue que resolve (`Closes #N`), para o Project acompanhar sozinho.
 - Decisão tomada em conversa é registrada na issue correspondente, não só no chat.
+- Nada de assinatura de IA em commit, PR, issue ou comentário: sem `Co-Authored-By` de ferramenta, `Claude-Session`, "Generated with/by Claude Code", "Requested by ... project thread" nem link de sessão do Claude como rodapé ou cabeçalho. Ferramenta de IA não é coautor. Citar o Claude quando é o assunto do texto pode.
 
 Comandos úteis:
 
