@@ -139,6 +139,19 @@ enum PedidoDaJanela {
     Encerrar,
 }
 
+/// Os jogos comuns ficam sem os botões do controle que está ligado?
+fn sem_os_botoes(escolha: ParaJogos, estado: &Estado) -> bool {
+    let transporte = match &estado.conexao {
+        Conexao::Conectado(aparelho) if !aparelho.imaginario => Some(aparelho.transporte),
+        _ => None,
+    };
+    controle_virtual::jogos_sem_os_botoes(
+        escolha,
+        transporte,
+        controle_virtual::SO_ENTENDE_O_SIMPLES,
+    )
+}
+
 impl Aplicativo {
     /// A central do controle: por onde se começa, com "Usar o PC" em foco.
     pub(super) fn pagina_inicio(&mut self, ui: &mut Ui, estado: &Estado) {
@@ -159,6 +172,9 @@ impl Aplicativo {
             outro => com(t.jogos_veem, &[&outro.nome()]),
         };
         nota(ui, &para_jogos);
+        if sem_os_botoes(self.desejado.para_jogos, estado) {
+            ui.colored_label(tema::AMBAR, t.jogos_sem_os_botoes);
+        }
     }
 
     /// O controle, parado, mostrando o que está apertado.
@@ -1129,6 +1145,9 @@ impl Aplicativo {
                     }
                     if resposta.clicked() {
                         self.desejado.para_jogos = tipo;
+                        // O clique do ponteiro não leva o foco: sem isto, o ✕
+                        // do controle desfazia a escolha logo em seguida.
+                        resposta.request_focus();
                     }
                 }
             } else {
@@ -1189,6 +1208,9 @@ impl Aplicativo {
             passo(ui, "3", t.o_jogo_ve, visto);
             ui.add_space(6.0);
             match escolha {
+                ParaJogos::Nenhum if sem_os_botoes(escolha, estado) => {
+                    ui.colored_label(tema::AMBAR, t.jogos_sem_os_botoes);
+                }
                 ParaJogos::Nenhum => nota(ui, t.jogos_nota_real),
                 ParaJogos::Xbox360 => nota(ui, t.jogos_nota_xbox),
                 ParaJogos::DualSense => nota(ui, t.jogos_nota_dualsense),

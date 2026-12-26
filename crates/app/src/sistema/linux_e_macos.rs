@@ -228,6 +228,9 @@ pub mod controle_virtual {
 
     use crate::controle_virtual::{Painel, ParaJogos, Situacao};
 
+    /// Aqui o próprio sistema lê o relatório completo do DualSense.
+    pub const SO_ENTENDE_O_SIMPLES: bool = false;
+
     /// Sem valor possível: é o que garante que nenhum [`Virtual`] existe.
     enum Nunca {}
 

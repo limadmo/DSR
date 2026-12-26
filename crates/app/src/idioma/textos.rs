@@ -269,6 +269,7 @@ textos! {
     visto_dualsense,
     o_jogo_ve,
     jogos_nota_real,
+    jogos_sem_os_botoes,
     jogos_nota_xbox,
     jogos_nota_dualsense,
     virtual_precisa,

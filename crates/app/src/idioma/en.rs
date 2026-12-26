@@ -257,6 +257,8 @@ pub const EN: Textos = Textos {
     o_jogo_ve: "The game sees",
     jogos_nota_real: "Many games only understand Xbox controllers: if the game doesn't react, \
         choose Xbox controller.",
+    jogos_sem_os_botoes: "Over Bluetooth, many games don't get the buttons while DSR is open. If \
+        the game doesn't react, choose Wired DualSense or Xbox controller on the Games screen.",
     jogos_nota_xbox: "The PS button becomes the Xbox button, for the Game Bar too.",
     jogos_nota_dualsense: "The sound and haptics that games send don't reach the controller \
         yet.",
