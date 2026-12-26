@@ -23,7 +23,7 @@ use eframe::egui::{
 use ds_nucleo::entrada::{Botoes, Direcional};
 
 use crate::desenho::{self, Cena};
-use crate::folhas;
+use crate::relevo;
 use crate::tema::{self, Paleta, Pele};
 
 /// Largura da grade do desenho.
@@ -537,7 +537,12 @@ impl Cores {
             miolo: p.miolo,
             miolo_em_cima: p.miolo.lerp_to_gamma(Color32::WHITE, 0.07),
             tecla: p.pele.map_or(tom(0.06), |pele| pele.tecla),
-            aro: lados.map_or(tom(0.2), |l| l.centro.lerp_to_gamma(Color32::WHITE, 0.12)),
+            aro: match (lados, p.pele) {
+                (Some(l), _) => l.centro.lerp_to_gamma(Color32::WHITE, 0.12),
+                // O vão escuro em volta das teclas do controle branco.
+                (None, Some(pele)) if pele.relevo && casca_clara => tom(0.55),
+                _ => tom(0.2),
+            },
             simbolo: p.pele.map_or(tom(0.42), |pele| pele.simbolo),
             icone: lados.map(|l| l.centro).unwrap_or(
                 p.pele
@@ -811,8 +816,8 @@ fn corpo(k: &Pincel<'_>, g: &Geometria) {
         );
     }
     if let Some(pele) = k.c.pele {
-        if pele.folhas {
-            folhas_em_relevo(k, false);
+        if pele.relevo {
+            cortes(k);
         }
         let (pontos, triangulos) = &g.miolo_fino;
         k.malha(pontos, triangulos, Vec2::ZERO, |p| pele.miolo_em(p.y));
@@ -849,36 +854,68 @@ fn corpo(k: &Pincel<'_>, g: &Geometria) {
     }
 }
 
-/// Folhas de palmeira em relevo, na casca ou no touchpad: um risco de sombra
-/// e, ao lado, um de luz.
-fn folhas_em_relevo(k: &Pincel<'_>, no_touchpad: bool) {
+/// Os cortes em zigue-zague da casca: do lado da sombra, um degrau escuro que
+/// se apaga; do lado da luz, um fio claro.
+fn cortes(k: &Pincel<'_>) {
     let (sombra, luz) = if k.c.casca_clara {
         (
-            Color32::from_black_alpha(20),
-            Color32::from_white_alpha(200),
+            Color32::from_black_alpha(64),
+            Color32::from_white_alpha(230),
         )
     } else {
         (
-            Color32::from_black_alpha(110),
-            Color32::from_white_alpha(16),
+            Color32::from_black_alpha(190),
+            Color32::from_white_alpha(84),
         )
     };
-    let foliolos = folhas::da_esquerda()
-        .iter()
-        .filter(|f| f.no_touchpad == no_touchpad);
-    for foliolo in foliolos {
+    let relevo = relevo::do_controle();
+    for risco in relevo.esquerda.iter().chain(&relevo.direita) {
+        let (de, ate) = (k.m.p(risco.de), k.m.p(risco.ate));
+        let fundo = risco.para_o_fundo();
+        let virado = fundo.dot(relevo::LUZ);
+        if virado > 0.0 {
+            // A quina que olha para a luz: um fio claro com a sombra rente a ele,
+            // para o corte aparecer também numa casca branca.
+            let rente = [risco.de, risco.ate].map(|p| k.m.p(p - fundo * 0.7));
+            k.pintor
+                .line_segment(rente, k.traco(0.8, sombra.gamma_multiply(0.6)));
+            k.pintor
+                .line_segment([de, ate], k.traco(0.9, luz.gamma_multiply(virado.sqrt())));
+            continue;
+        }
+        let cor = sombra.gamma_multiply((-virado).sqrt());
+        let mut malha = Mesh::default();
+        malha.colored_vertex(de, cor);
+        malha.colored_vertex(ate, cor);
+        for (ponta, alcance) in [risco.de, risco.ate].into_iter().zip(risco.alcance) {
+            let fim = ponta + fundo * (relevo::SOMBRA * alcance);
+            malha.colored_vertex(k.m.p(fim), Color32::TRANSPARENT);
+        }
+        malha.add_triangle(0, 1, 3);
+        malha.add_triangle(0, 3, 2);
+        k.pintor.add(malha);
+        k.pintor.line_segment([de, ate], k.traco(0.7, cor));
+    }
+}
+
+/// As duas palmeiras impressas no touchpad.
+fn palmeiras(k: &Pincel<'_>) {
+    let cor = if k.c.casca_clara {
+        Color32::from_black_alpha(44)
+    } else {
+        Color32::from_white_alpha(52)
+    };
+    for risco in &relevo::do_controle().palmeira {
         for espelhada in [false, true] {
             let lado = |p: Pos2| if espelhada { espelhar(p) } else { p };
-            let (de, ate) = (lado(foliolo.de), lado(foliolo.ate));
-            let ao_lado = (ate - de).rot90() * folhas::MEIA_LARGURA;
+            let (de, ate) = (lado(risco.de), lado(risco.ate));
+            let ao_lado = (ate - de).rot90() * relevo::MEIA_LARGURA;
             let meio = de + (ate - de) * 0.4;
-            for (desvio, cor) in [(vec2(0.9, 1.1), luz), (Vec2::ZERO, sombra)] {
-                k.pintor.add(Shape::convex_polygon(
-                    k.m.todos(&[de, meio + ao_lado, ate, meio - ao_lado].map(|p| p + desvio)),
-                    cor,
-                    Stroke::NONE,
-                ));
-            }
+            k.pintor.add(Shape::convex_polygon(
+                k.m.todos(&[de, meio + ao_lado, ate, meio - ao_lado]),
+                cor,
+                Stroke::NONE,
+            ));
         }
     }
 }
@@ -928,8 +965,8 @@ fn touchpad(k: &Pincel<'_>, g: &Geometria, cena: &Cena<'_>, apertado: bool) {
         k.m.todos(&pontos),
         k.traco(1.4, k.c.sulco.lerp_to_gamma(k.p.destaque, t)),
     ));
-    if k.c.pele.is_some_and(|pele| pele.folhas) {
-        folhas_em_relevo(k, true);
+    if k.c.pele.is_some_and(|pele| pele.relevo) {
+        palmeiras(k);
     }
     let area = Rect::from_min_max(k.m.p(pos2(205.0, 55.0)), k.m.p(pos2(435.0, 173.0)));
     desenho::dedos(&k.pintor, area, cena.rastros, &k.p);
@@ -1170,9 +1207,9 @@ fn analogicos(k: &Pincel<'_>, cena: &Cena<'_>, apertados: [bool; 2]) {
         k.c.miolo_em(215.0)
             .lerp_to_gamma(Color32::WHITE, aro_do_poco);
     let cabeca_clara = luminancia(k.c.analogico) > 0.5;
-    let anel = Cores::relevo(k.c.analogico, 0.09);
+    let anel = Cores::relevo(k.c.analogico, if cabeca_clara { 0.02 } else { 0.09 });
     let textura = Cores::relevo(k.c.analogico, 0.24);
-    let topo = Cores::relevo(k.c.analogico, if cabeca_clara { 0.0 } else { 0.05 });
+    let topo = Cores::relevo(k.c.analogico, if cabeca_clara { 0.12 } else { 0.05 });
     let borda_do_topo = Cores::relevo(k.c.analogico, 0.2);
     for (indice, (centro, apertado)) in ANALOGICOS.into_iter().zip(apertados).enumerate() {
         let t = k.animar(("analogico", indice), apertado);

@@ -21,14 +21,13 @@ struct Quadro {
     dedo_2: vec4<f32>,
     // origem x, origem z, 1 / largura e 1 / profundidade do campo, em mm.
     campo: vec4<f32>,
-    // x: LEDs de jogador (bits); y: altura do chão; z: tremor; w: quantos
-    // folíolos.
+    // x: LEDs de jogador (bits); y: altura do chão; z: tremor.
     extra: vec4<f32>,
     // rgb: cores do miolo, do alto para o pé; w: onde cada uma fica, em z.
     miolo_cores: array<vec4<f32>, 5>,
     // Costas do controle.
     verso: vec4<f32>,
-    // rgb: fundo dos botões de ação; w: quanto resta da casca na folha.
+    // rgb: fundo dos botões de ação; w: quanto resta da casca num corte.
     acao: vec4<f32>,
     // rgb: símbolos parados; w: 1 se as setas do direcional os seguem.
     simbolo: vec4<f32>,
@@ -36,8 +35,11 @@ struct Quadro {
     // O w do touchpad vale 1 numa casca de duas cores.
     casca_esquerda: vec4<f32>,
     touchpad: vec4<f32>,
-    // Folíolos da metade esquerda: x e z das duas pontas, em milímetros.
-    folhas: array<vec4<f32>, 128>,
+    // xyz: riscos na palmeira, no lado esquerdo e no direito; w: quanto a
+    // palmeira impressa clareia ou escurece o touchpad.
+    partes: vec4<f32>,
+    // x e z das duas pontas de cada risco, em milímetros, nessa ordem.
+    riscos: array<vec4<f32>, 288>,
 };
 
 @group(0) @binding(0) var<uniform> quadro: Quadro;
@@ -146,20 +148,61 @@ fn cor_do_miolo(z: f32) -> vec3<f32> {
     return cor;
 }
 
-// Distância até a folha mais próxima; a metade direita é o espelho.
-fn distancia_das_folhas(xz: vec2<f32>) -> f32 {
+// Até onde vai a sombra de um corte, em milímetros, e de onde vem a luz dele.
+const SOMBRA_DO_CORTE: f32 = 1.5;
+const LUZ_DO_CORTE: vec2<f32> = vec2<f32>(-0.6, -0.8);
+
+// Distância até a palmeira do touchpad; a da direita é o espelho.
+fn distancia_da_palmeira(xz: vec2<f32>) -> f32 {
     let p = vec2<f32>(-abs(xz.x), xz.y);
     var d = 1e3;
-    for (var i = 0; i < i32(quadro.extra.w + 0.5); i++) {
-        let folha = quadro.folhas[i];
-        let pa = p - folha.xy;
-        let ba = folha.zw - folha.xy;
+    for (var i = 0; i < i32(quadro.partes.x + 0.5); i++) {
+        let risco = quadro.riscos[i];
+        let pa = p - risco.xy;
+        let ba = risco.zw - risco.xy;
         let h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
         // Largo a 40% do comprimento e fino nas pontas, como no desenho plano.
-        let largura = 0.075 * length(ba) * min(h / 0.4, (1.0 - h) / 0.6);
+        let largura = 0.085 * length(ba) * min(h / 0.4, (1.0 - h) / 0.6);
         d = min(d, length(pa - ba * h) - largura);
     }
     return d;
+}
+
+// Os cortes da casca. x: a sombra do degrau, que se apaga para o lado fundo;
+// y: o fio de luz na quina que olha para ela.
+fn cortes(p: vec2<f32>, aa: f32) -> vec2<f32> {
+    var de = i32(quadro.partes.x + 0.5);
+    var quantos = i32(quadro.partes.y + 0.5);
+    if (p.x > 0.0) {
+        de += quantos;
+        quantos = i32(quadro.partes.z + 0.5);
+    }
+    var marca = vec2<f32>(0.0);
+    for (var i = de; i < de + quantos; i++) {
+        let risco = quadro.riscos[i];
+        let pa = p - risco.xy;
+        let ba = risco.zw - risco.xy;
+        let h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+        let d = length(pa - ba * h);
+        if (d > SOMBRA_DO_CORTE + aa) {
+            continue;
+        }
+        let fundo = normalize(vec2<f32>(-ba.y, ba.x));
+        let virado = dot(fundo, LUZ_DO_CORTE);
+        let dentro = smoothstep(-aa, aa, dot(pa, fundo));
+        let resto = 1.0 - d / SOMBRA_DO_CORTE;
+        let fio = 1.0 - smoothstep(0.12, 0.12 + aa, d);
+        // Do lado da luz, só uma sombra fina rente ao fio, por fora.
+        let rente = (1.0 - smoothstep(0.1, 0.35 + aa, d)) * (1.0 - dentro) * 0.6;
+        let sombra = mix(
+            rente,
+            max(dentro * resto * resto * 0.8, fio),
+            smoothstep(-0.1, 0.35, -virado),
+        );
+        let luz = fio * smoothstep(-0.1, 0.35, virado);
+        marca = max(marca, vec2<f32>(sombra, luz));
+    }
+    return marca;
 }
 
 @fragment
@@ -209,11 +252,15 @@ fn fs_corpo(s: Saida) -> @location(0) vec4<f32> {
     var aspereza = mix(0.5, 0.66, escuro);
     aspereza = mix(aspereza, 0.26, no_touchpad);
 
-    // Folhas em relevo na casca e no touchpad.
-    let na_folha = (1.0 - smoothstep(-aa, aa, distancia_das_folhas(s.local.xz)))
-        * (1.0 - escuro) * smoothstep(0.1, 0.5, n.y);
-    base *= mix(1.0, quadro.acao.w, na_folha);
-    aspereza = mix(aspereza, 0.2, na_folha);
+    // Os cortes da casca e as palmeiras impressas no touchpad.
+    let na_casca = (1.0 - escuro) * (1.0 - no_touchpad) * smoothstep(0.1, 0.5, n.y);
+    if (quadro.partes.x > 0.5) {
+        let corte = cortes(s.local.xz, aa) * na_casca;
+        base *= mix(1.0, quadro.acao.w, corte.x);
+        base = mix(base, min(base * 2.2 + 0.02, vec3<f32>(1.0)), corte.y * 0.7);
+        let na_palmeira = (1.0 - smoothstep(-aa, aa, distancia_da_palmeira(s.local.xz))) * no_touchpad;
+        base *= mix(1.0, quadro.partes.w, na_palmeira);
+    }
 
     // Sulcos: em volta do touchpad, na divisa do miolo e na costura de baixo.
     // Os do campo só valem nas faces de cima: nas paredes, a projeção de cima

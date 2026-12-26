@@ -29,7 +29,7 @@ use crate::desenho::{self, Cena};
 use crate::dualsense::{
     self, COR_DO_CIRCULO, COR_DO_QUADRADO, COR_DO_TRIANGULO, COR_DO_XIS, TOUCHPAD,
 };
-use crate::folhas;
+use crate::relevo;
 use crate::tema;
 
 use campo::em_mm;
@@ -344,15 +344,19 @@ fn bytes_do_quadro(
     valores.extend(dedos[0]);
     valores.extend(dedos[1]);
     valores.extend(campo_uniforme);
-    let folhas = match p.pele {
-        Some(pele) if pele.folhas => folhas::da_esquerda(),
-        _ => &[],
+    // Palmeira do touchpad, lado esquerdo e lado direito, um depois do outro.
+    let riscos = match p.pele {
+        Some(pele) if pele.relevo => {
+            let r = relevo::do_controle();
+            [&r.palmeira[..], &r.esquerda[..], &r.direita[..]]
+        }
+        _ => [&[][..]; 3],
     };
     valores.extend([
         f32::from(cena.leds_de_jogador & 0x1F),
         CHAO,
         cena.tremor,
-        folhas.len().min(folhas::LIMITE) as f32,
+        0.0,
     ]);
     // O acabamento: sem ele, o miolo é de uma cor só, por cima e por baixo, e
     // os botões de ação saem dele.
@@ -376,17 +380,22 @@ fn bytes_do_quadro(
         ),
     };
     valores.extend(verso);
-    // Quanto a folha em relevo escurece a casca.
-    let relevo = if casca_clara { 0.86 } else { 0.45 };
-    valores.extend([acao[0], acao[1], acao[2], relevo]);
+    // Quanto resta da casca no fundo de um corte.
+    let no_corte = if casca_clara { 0.45 } else { 0.3 };
+    valores.extend([acao[0], acao[1], acao[2], no_corte]);
     valores.extend(simbolo);
     valores.extend(casca(lados.map_or(p.corpo, |l| l.esquerdo)));
     // O último valor diz que a casca tem duas cores.
     let [r, g, b, _] = linear(lados.map_or(p.corpo, |l| l.centro));
     valores.extend([r, g, b, if lados.is_some() { 1.0 } else { 0.0 }]);
-    for indice in 0..folhas::LIMITE {
-        valores.extend(folhas.get(indice).map_or([0.0; 4], |f| {
-            let ([ax, az], [bx, bz]) = (em_mm(f.de), em_mm(f.ate));
+    // Quantos riscos há em cada parte e quanto a palmeira impressa clareia ou
+    // escurece o touchpad.
+    valores.extend(riscos.map(|parte| parte.len() as f32));
+    valores.push(if casca_clara { 0.62 } else { 3.4 });
+    let mut todos = riscos.into_iter().flatten();
+    for _ in 0..relevo::LIMITE {
+        valores.extend(todos.next().map_or([0.0; 4], |r| {
+            let ([ax, az], [bx, bz]) = (em_mm(r.de), em_mm(r.ate));
             [ax, az, bx, bz]
         }));
     }

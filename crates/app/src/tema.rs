@@ -81,7 +81,7 @@ pub struct Pele {
     /// Símbolos dos botões e setas do direcional, parados.
     pub simbolo: Color32,
     /// Folhas de palmeira em relevo.
-    pub folhas: bool,
+    pub relevo: bool,
     /// Controle de duas cores. Sem ele, a casca é toda da cor do corpo.
     pub lados: Option<Lados>,
 }
@@ -281,7 +281,7 @@ impl Paleta {
             ombro: Color32::from_rgb(0x35, 0x39, 0x3B),
             tecla: Color32::from_rgb(0x1C, 0x20, 0x22),
             simbolo: Color32::from_rgb(0xE5, 0x8C, 0xCB),
-            folhas: true,
+            relevo: true,
             lados: None,
         }),
     };
@@ -315,7 +315,7 @@ impl Paleta {
             ombro: Color32::from_rgb(0xE1, 0xE6, 0xF0),
             tecla: Color32::from_rgb(0xDD, 0xE2, 0xEC),
             simbolo: Color32::from_rgb(0xC4, 0x3C, 0x92),
-            folhas: true,
+            relevo: true,
             lados: None,
         }),
     };
@@ -349,7 +349,7 @@ impl Paleta {
             ombro: Color32::from_rgb(0x2B, 0x2C, 0x2E),
             tecla: Color32::from_rgb(0x2B, 0x2C, 0x2E),
             simbolo: Color32::from_rgb(0xDC, 0xDD, 0xE0),
-            folhas: false,
+            relevo: false,
             lados: Some(Lados {
                 esquerdo: Color32::from_rgb(0x4E, 0xBA, 0xDD),
                 centro: Color32::from_rgb(0x3A, 0x3B, 0x3D),
