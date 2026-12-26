@@ -240,11 +240,17 @@ textos! {
     tema_escuro,
     tema_ps5,
     tema_xbox,
+    tema_gta6,
+    tema_gta6_claro,
+    tema_nintendo,
     tema_sistema_nota,
     tema_claro_nota,
     tema_escuro_nota,
     tema_ps5_nota,
     tema_xbox_nota,
+    tema_gta6_nota,
+    tema_gta6_claro_nota,
+    tema_nintendo_nota,
 
     // Jogos.
     jogos_ajuda,

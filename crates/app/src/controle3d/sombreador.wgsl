@@ -21,8 +21,19 @@ struct Quadro {
     dedo_2: vec4<f32>,
     // origem x, origem z, 1 / largura e 1 / profundidade do campo, em mm.
     campo: vec4<f32>,
-    // x: LEDs de jogador (bits); y: altura do chão; z: tremor; w: livre.
+    // x: LEDs de jogador (bits); y: altura do chão; z: tremor; w: quantos
+    // folíolos.
     extra: vec4<f32>,
+    // rgb: cores do miolo, do alto para o pé; w: onde cada uma fica, em z.
+    miolo_cores: array<vec4<f32>, 5>,
+    // Costas do controle.
+    verso: vec4<f32>,
+    // rgb: fundo dos botões de ação; w: quanto resta da casca na folha.
+    acao: vec4<f32>,
+    // rgb: símbolos parados; w: 1 se as setas do direcional os seguem.
+    simbolo: vec4<f32>,
+    // Folíolos da metade esquerda: x e z das duas pontas, em milímetros.
+    folhas: array<vec4<f32>, 128>,
 };
 
 @group(0) @binding(0) var<uniform> quadro: Quadro;
@@ -120,6 +131,33 @@ fn furos(xz: vec2<f32>) -> f32 {
     return d - 0.45;
 }
 
+// Cor do miolo na altura z.
+fn cor_do_miolo(z: f32) -> vec3<f32> {
+    var cor = quadro.miolo_cores[0].rgb;
+    for (var i = 1; i < 5; i++) {
+        let antes = quadro.miolo_cores[i - 1].w;
+        let vao = max(quadro.miolo_cores[i].w - antes, 0.001);
+        cor = mix(cor, quadro.miolo_cores[i].rgb, clamp((z - antes) / vao, 0.0, 1.0));
+    }
+    return cor;
+}
+
+// Distância até a folha mais próxima; a metade direita é o espelho.
+fn distancia_das_folhas(xz: vec2<f32>) -> f32 {
+    let p = vec2<f32>(-abs(xz.x), xz.y);
+    var d = 1e3;
+    for (var i = 0; i < i32(quadro.extra.w + 0.5); i++) {
+        let folha = quadro.folhas[i];
+        let pa = p - folha.xy;
+        let ba = folha.zw - folha.xy;
+        let h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+        // Largo a 40% do comprimento e fino nas pontas, como no desenho plano.
+        let largura = 0.075 * length(ba) * min(h / 0.4, (1.0 - h) / 0.6);
+        d = min(d, length(pa - ba * h) - largura);
+    }
+    return d;
+}
+
 @fragment
 fn fs_corpo(s: Saida) -> @location(0) vec4<f32> {
     // O desenho do corpo (miolo, touchpad, furos) vai colado na peça: usa a
@@ -139,9 +177,16 @@ fn fs_corpo(s: Saida) -> @location(0) vec4<f32> {
     let no_touchpad = (1.0 - smoothstep(-aa, aa, f.b)) * em_cima;
     let escuro = max(1.0 - em_cima, no_miolo * em_cima);
 
-    var base = mix(quadro.casca.rgb, quadro.miolo.rgb, escuro);
+    let fundo = mix(quadro.verso.rgb, cor_do_miolo(s.local.z), em_cima);
+    var base = mix(quadro.casca.rgb, fundo, escuro);
     var aspereza = mix(0.5, 0.66, escuro);
     aspereza = mix(aspereza, 0.26, no_touchpad);
+
+    // Folhas em relevo na casca e no touchpad.
+    let na_folha = (1.0 - smoothstep(-aa, aa, distancia_das_folhas(s.local.xz)))
+        * (1.0 - escuro) * smoothstep(0.1, 0.5, n.y);
+    base *= mix(1.0, quadro.acao.w, na_folha);
+    aspereza = mix(aspereza, 0.2, na_folha);
 
     // Sulcos: em volta do touchpad, na divisa do miolo e na costura de baixo.
     // Os do campo só valem nas faces de cima: nas paredes, a projeção de cima
@@ -302,13 +347,17 @@ fn fs_pecas(s: Saida) -> @location(0) vec4<f32> {
     if (material == 2) {
         // Botão translúcido: fumê brilhante, com o símbolo em cinza que
         // acende na cor dele.
-        base = quadro.miolo.rgb * 1.35 + vec3<f32>(0.012);
+        base = quadro.acao.rgb;
         aspereza = 0.1;
         let no_simbolo = (1.0 - smoothstep(-aa, aa, d_simbolo)) * em_cima;
-        let cinza = vec3<f32>(0.42);
-        base = mix(base, mix(cinza, s.cor.rgb, brilho), no_simbolo);
+        // Num botão claro a luz some: apertado, ele se pinta da cor e o
+        // símbolo fica branco.
+        let claro = step(0.4, dot(base, vec3<f32>(0.2126, 0.7152, 0.0722)));
+        base = mix(base, s.cor.rgb * 0.45, brilho * claro);
+        let aceso = mix(s.cor.rgb, vec3<f32>(1.0), claro);
+        base = mix(base, mix(quadro.simbolo.rgb, aceso, brilho), no_simbolo);
         emissao += s.cor.rgb * no_simbolo * brilho * 1.8;
-        emissao += s.cor.rgb * brilho * 0.25 * (0.3 + pow(1.0 - nv, 2.0));
+        emissao += s.cor.rgb * brilho * 0.25 * (0.3 + pow(1.0 - nv, 2.0)) * (1.0 - claro);
     } else if (material == 3) {
         // Borracha do analógico, com pontos em volta do topo.
         aspereza = 0.72;
@@ -321,7 +370,8 @@ fn fs_pecas(s: Saida) -> @location(0) vec4<f32> {
         if (simbolo == 5) {
             // Seta gravada no braço do direcional.
             let seta = (1.0 - smoothstep(-aa, aa, d_seta)) * em_cima;
-            base = mix(base, base * 0.55 + vec3<f32>(0.01), seta);
+            let gravada = mix(base * 0.55 + vec3<f32>(0.01), quadro.simbolo.rgb, quadro.simbolo.w);
+            base = mix(base, gravada, seta);
         }
         if (simbolo == 6) {
             // Faixa do LED do mudo.

@@ -216,8 +216,10 @@ impl EstadoDasPecas {
 /// Cores das peças, lineares.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CoresDasPecas {
-    /// Teclas escuras: direcional, analógicos, PS, Create, Options e mudo.
+    /// Direcional, Create, Options e mudo.
     pub tecla: [f32; 4],
+    /// Analógicos e botão PS.
+    pub analogico: [f32; 4],
     /// Ombros.
     pub ombro: [f32; 4],
     /// Gatilhos.
@@ -301,7 +303,7 @@ pub fn instancias(e: &Encaixes, estado: &EstadoDasPecas, cores: &CoresDasPecas) 
             * M4::translacao(v3(0.0, -1.2 * t, 0.0));
         saida.push(Instancia {
             modelo: m,
-            cor: cores.tecla,
+            cor: cores.analogico,
             parametros: [material::ANALOGICO, t, simbolo::NENHUM, 0.0],
         });
     }
@@ -315,7 +317,7 @@ pub fn instancias(e: &Encaixes, estado: &EstadoDasPecas, cores: &CoresDasPecas) 
     };
     saida.push(Instancia {
         modelo: afundar(e.ps, aperto(Peca::Ps)),
-        cor: cores.tecla,
+        cor: cores.analogico,
         parametros: [
             material::LISO,
             aperto(Peca::Ps),
@@ -977,6 +979,7 @@ mod testes {
         let modelo = super::super::modelo::montar(super::super::modelo::Detalhe::Rascunho);
         let cores = CoresDasPecas {
             tecla: [0.1; 4],
+            analogico: [0.1; 4],
             ombro: [0.8; 4],
             gatilho: [0.1; 4],
             simbolos: [[1.0; 4]; 4],
@@ -1000,6 +1003,7 @@ mod testes {
         let modelo = super::super::modelo::montar(super::super::modelo::Detalhe::Rascunho);
         let cores = CoresDasPecas {
             tecla: [0.1; 4],
+            analogico: [0.1; 4],
             ombro: [0.8; 4],
             gatilho: [0.1; 4],
             simbolos: [[1.0; 4]; 4],

@@ -27,6 +27,7 @@ mod controle_virtual;
 mod demonstracao;
 mod desenho;
 mod dualsense;
+mod folhas;
 mod gatilhos;
 mod guardados;
 mod icones;

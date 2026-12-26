@@ -692,21 +692,18 @@ impl Aplicativo {
         // O nome do grupo fica acima do alcance do anel do foco do item de
         // baixo, que passa 6 pontos da borda dele.
         const ALTURA_DO_GRUPO: f32 = 32.0;
-        let p = tema::paleta(ui);
+        let p = tema::paleta(ui).barra();
         self.borda_da_lateral = ui.max_rect().right() + f32::from(MARGEM_DA_LATERAL);
         let (rect, _) =
             ui.allocate_exact_size(egui::vec2(ui.available_width(), 36.0), egui::Sense::hover());
         let pintor = ui.painter();
-        let galeria = pintor.layout_no_wrap(
-            "DS".to_owned(),
-            egui::FontId::proportional(24.0),
-            p.destaque,
-        );
+        let galeria =
+            pintor.layout_no_wrap("DS".to_owned(), egui::FontId::proportional(24.0), p.marca);
         let largura_do_ds = galeria.size().x;
         pintor.galley(
             egui::pos2(rect.left() + 6.0, rect.center().y - galeria.size().y / 2.0),
             galeria,
-            p.destaque,
+            p.marca,
         );
         pintor.text(
             egui::pos2(rect.left() + 8.0 + largura_do_ds, rect.center().y),
@@ -1406,7 +1403,7 @@ impl eframe::App for Aplicativo {
             .exact_size(LARGURA_DA_LATERAL)
             .frame(
                 egui::Frame::new()
-                    .fill(p.lateral.gamma_multiply(if p.escura { 0.82 } else { 0.9 }))
+                    .fill(p.barra().fundo)
                     .stroke(egui::Stroke::new(1.0, p.borda))
                     .inner_margin(egui::Margin::same(MARGEM_DA_LATERAL)),
             )
@@ -1490,14 +1487,14 @@ impl eframe::App for Aplicativo {
         self.conferir_o_foco(ui.ctx());
         // Na barra da esquerda o anel vale dentro dela; na tela, dentro da
         // área das páginas, sem passar por cima das faixas.
-        let area = if self.foco_na_barra {
+        let (area, cor) = if self.foco_na_barra {
             let mut barra = egui::Rect::EVERYTHING;
             barra.max.x = self.borda_da_lateral;
-            barra
+            (barra, p.barra().marca)
         } else {
-            centro.response.rect
+            (centro.response.rect, p.destaque)
         };
-        anel_do_foco(ui.ctx(), area, p.destaque);
+        anel_do_foco(ui.ctx(), area, cor);
     }
 
     /// As teclas do controle que andam e escolhem entram como teclas do

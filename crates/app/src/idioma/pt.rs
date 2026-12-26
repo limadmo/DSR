@@ -228,11 +228,17 @@ pub const PT: Textos = Textos {
     tema_escuro: "Escuro",
     tema_ps5: "Estilo PS5",
     tema_xbox: "Estilo Xbox",
+    tema_gta6: "Estilo GTA 6",
+    tema_gta6_claro: "Estilo GTA 6 claro",
+    tema_nintendo: "Estilo Nintendo",
     tema_sistema_nota: "Claro ou escuro, junto com o sistema",
     tema_claro_nota: "Limpo e luminoso",
     tema_escuro_nota: "Limpo e confortável à noite",
     tema_ps5_nota: "Azul profundo e controle branco",
     tema_xbox_nota: "Carvão com verde",
+    tema_gta6_nota: "Noite de neon e controle preto",
+    tema_gta6_claro_nota: "Amanhecer e controle branco",
+    tema_nintendo_nota: "Vermelho com branco",
 
     jogos_ajuda: "O que o jogo deve reconhecer? O controle de verdade continua ligado ao \
         computador.",
