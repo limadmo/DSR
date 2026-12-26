@@ -80,3 +80,6 @@ pub mod inicio {
         None
     }
 }
+
+/// Aqui a janela sem moldura não ganha contorno do sistema.
+pub const fn tirar_a_sombra(_janela: &winit::window::Window) {}

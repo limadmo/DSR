@@ -28,6 +28,7 @@ use crate::monitores::avisos::{FICAR, VOLTAR};
 use crate::monitores::mensagens::{Cartao, Faixa, NoAviso, Pergunta, Recado};
 use crate::monitores::trabalho::andamento;
 use crate::monitores::troca::PERGUNTA;
+use crate::sistema;
 use crate::tema::{self, Paleta};
 use crate::video;
 
@@ -37,6 +38,8 @@ const MONITOR_PADRAO: Vec2 = vec2(1280.0, 720.0);
 const ALTURA_DE_BASE: f32 = 900.0;
 /// Intervalo entre quadros com algo se movendo.
 const QUADRO: Duration = Duration::from_millis(16);
+/// Quanto esperar a janela chegar ao lugar antes de pedir de novo.
+const ESPERA_PELO_LUGAR: Duration = Duration::from_millis(300);
 /// As cores são sempre as escuras: por cima de um jogo, um cartão branco
 /// ofusca.
 const CORES: Paleta = Paleta::ESCURA;
@@ -78,6 +81,9 @@ pub fn abrir() -> Result<(), String> {
             opcoes,
             Box::new(move |cc| {
                 conferida.conferir(cc)?;
+                if let Some(janela) = cc.winit_window() {
+                    sistema::tirar_a_sombra(janela);
+                }
                 let _ = janela.set(cc.egui_ctx.clone());
                 Ok(Box::new(Aviso::novo(caixa)))
             }),
@@ -131,6 +137,8 @@ struct Aviso {
     caixa: Caixa,
     /// Onde a janela está, para só mexer nela quando muda.
     lugar: Option<Rect>,
+    /// Quando ela foi posta lá.
+    pedido: Option<Instant>,
     /// A janela deixa o mouse passar.
     atravessa: bool,
     /// Já se respondeu à pergunta que está na tela.
@@ -142,6 +150,7 @@ impl Aviso {
         Self {
             caixa,
             lugar: None,
+            pedido: None,
             atravessa: true,
             respondida: false,
         }
@@ -150,8 +159,15 @@ impl Aviso {
     /// Põe a janela no lugar deste aviso.
     fn acomodar(&mut self, ctx: &egui::Context, aviso: &NoAviso, monitor: Vec2) {
         let lugar = lugar_de(aviso, monitor);
-        if self.lugar != Some(lugar) {
+        // Logo depois da troca o sistema ainda ajeita as janelas, e pode levar
+        // esta para onde não se vê: ela volta para o lugar.
+        let saiu = self.pedido.is_none_or(|p| p.elapsed() > ESPERA_PELO_LUGAR)
+            && ctx
+                .input(|i| i.viewport().outer_rect)
+                .is_some_and(|real| (real.min - lugar.min).length() > 3.0);
+        if self.lugar != Some(lugar) || saiu {
             self.lugar = Some(lugar);
+            self.pedido = Some(Instant::now());
             ctx.send_viewport_cmd(ViewportCommand::InnerSize(lugar.size()));
             ctx.send_viewport_cmd(ViewportCommand::OuterPosition(lugar.min));
             ctx.request_repaint();

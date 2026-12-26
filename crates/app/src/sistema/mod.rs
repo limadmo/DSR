@@ -25,6 +25,8 @@
 //!   interface mostra esses recursos.
 //! - [`preparar_o_laco_do_residente`]: o que o laço de eventos do processo
 //!   sem janela precisa em cada sistema (usado em [`crate::residente`]).
+//! - [`tirar_a_sombra`]: a janela do aviso sem o contorno que o sistema põe
+//!   (usado em [`crate::interface::aviso`]).
 //!
 //! Os arquivos:
 //!
@@ -54,7 +56,7 @@ use windows as deste;
 
 pub use deste::{
     APIS_DE_VIDEO, TEM_MEDIDOR_DE_VOZ, TEM_MONITORES, TEM_SOM_DO_PC, controle_virtual, inicio,
-    monitores, preparar_o_laco_do_residente, som_do_pc,
+    monitores, preparar_o_laco_do_residente, som_do_pc, tirar_a_sombra,
 };
 
 /// O que os testes de mais de um sistema usam.

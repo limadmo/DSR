@@ -303,7 +303,6 @@ impl Troca {
                 Som::Saida(saida) => Alvo::Esta(saida.id),
                 Som::Continua => som_de_antes.map_or(Alvo::Nenhum, Alvo::AMesma),
             },
-
             proximo: agora,
             ate: agora + ACERTO,
         });
@@ -413,10 +412,10 @@ impl Troca {
                     .is_some_and(|cena| cena.imagem == Imagem::Tv),
             });
         }
-        if self.acerto.as_ref().is_some_and(|a| agora >= a.proximo) {
-            if let Some(recado) = self.acertar(agora) {
-                return Some(recado);
-            }
+        if self.acerto.as_ref().is_some_and(|a| agora >= a.proximo)
+            && let Some(recado) = self.acertar(agora)
+        {
+            return Some(recado);
         }
         if self.proxima_da_tv.is_some_and(|quando| agora >= quando) {
             self.olhar();

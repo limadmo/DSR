@@ -40,3 +40,10 @@ pub fn preparar_o_laco_do_residente<T: 'static>(
     _laco: &mut winit::event_loop::EventLoopBuilder<T>,
 ) {
 }
+
+/// Tira a sombra da janela sem moldura. Com ela, o Windows desenha uma linha
+/// no alto da janela, à vista onde a janela é transparente.
+pub fn tirar_a_sombra(janela: &winit::window::Window) {
+    use winit::platform::windows::WindowExtWindows as _;
+    janela.set_undecorated_shadow(false);
+}

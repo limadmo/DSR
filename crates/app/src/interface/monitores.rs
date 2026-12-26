@@ -411,28 +411,31 @@ impl Aplicativo {
         let p = tema::paleta(ui);
         let mut proximo = false;
         moldura_do_ajuste(ui, |ui| {
-            ui.label(RichText::new(t().ajuste_nome).small().color(p.texto_fraco));
-            ui.horizontal(|ui| {
-                let mut texto = match self.monitores.nome.take() {
-                    Some((id, texto)) if id == cena.id => texto,
-                    _ => cena.nome.texto(),
-                };
-                let largura = (ui.available_width() - 130.0).max(80.0);
-                let campo = ui.add(
-                    egui::TextEdit::singleline(&mut texto)
-                        .char_limit(MAIOR_NOME)
-                        .desired_width(largura)
-                        .font(FontId::proportional(16.0)),
-                );
-                if campo.changed()
-                    && let Some(nome) = Nome::escrito(&texto)
-                {
-                    novas.mudar(cena.id, |c| c.nome = nome);
-                }
-                if campo.has_focus() {
-                    self.monitores.nome = Some((cena.id, texto));
-                }
+            let meio = egui::Layout::right_to_left(egui::Align::Center);
+            let tamanho = vec2(ui.available_width(), ALTURA_DO_AJUSTE - 20.0);
+            ui.allocate_ui_with_layout(tamanho, meio, |ui| {
                 proximo = ui.button(t().proximo_nome).clicked();
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.label(RichText::new(t().ajuste_nome).small().color(p.texto_fraco));
+                    let mut texto = match self.monitores.nome.take() {
+                        Some((id, texto)) if id == cena.id => texto,
+                        _ => cena.nome.texto(),
+                    };
+                    let campo = ui.add(
+                        egui::TextEdit::singleline(&mut texto)
+                            .char_limit(MAIOR_NOME)
+                            .desired_width(f32::INFINITY)
+                            .font(FontId::proportional(16.0)),
+                    );
+                    if campo.changed()
+                        && let Some(nome) = Nome::escrito(&texto)
+                    {
+                        novas.mudar(cena.id, |c| c.nome = nome);
+                    }
+                    if campo.has_focus() {
+                        self.monitores.nome = Some((cena.id, texto));
+                    }
+                });
             });
         });
         proximo
@@ -582,6 +585,12 @@ fn cartao_da_cena(ui: &mut Ui, largura: f32, cena: &Cena, situacao: &Situacao) -
             20.0,
             &p,
         );
+        som_na_direita(
+            ui,
+            pos2(dentro.right(), dentro.bottom() - 10.0),
+            dentro.left() + cena::largura_do_gesto(20.0) + 14.0,
+            &nome_do_som(&cena.som),
+        );
     }
     resposta.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -602,6 +611,29 @@ fn texto_cortado(
     );
     trabalho.wrap = egui::text::TextWrapping::truncate_at_width((limite - inicio.x).max(20.0));
     let galeria = ui.painter().layout_job(trabalho);
+    ui.painter().galley(inicio, galeria, cor);
+}
+
+/// O som que a cena guarda, em poucas palavras. Vazio quando ela não mexe nele.
+fn nome_do_som(som: &Som) -> String {
+    match som {
+        Som::Continua => String::new(),
+        Som::DaTv => t().som_da_tv.to_owned(),
+        Som::Saida(saida) => saida.nome.clone(),
+    }
+}
+
+/// O som, encostado na direita e sem passar de `limite`.
+fn som_na_direita(ui: &Ui, direita: egui::Pos2, limite: f32, texto: &str) {
+    if texto.is_empty() {
+        return;
+    }
+    let cor = tema::paleta(ui).texto_fraco;
+    let mut trabalho =
+        egui::text::LayoutJob::simple_singleline(texto.to_owned(), FontId::proportional(13.0), cor);
+    trabalho.wrap = egui::text::TextWrapping::truncate_at_width((direita.x - limite).max(20.0));
+    let galeria = ui.painter().layout_job(trabalho);
+    let inicio = direita - vec2(galeria.size().x, galeria.size().y / 2.0);
     ui.painter().galley(inicio, galeria, cor);
 }
 

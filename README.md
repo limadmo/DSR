@@ -58,6 +58,7 @@ E mais:
 - **O controle em 3D** acompanha os botões, os gatilhos, os direcionais, os analógicos e a inclinação.
 - **Vibração de teste** no lado esquerdo, no direito ou nos dois.
 - **Bateria**, versão do firmware e tipo de conexão sempre à vista.
+- **Telas e som, no Windows:** cenas que levam a imagem, o HDR e a saída de som do PC para a TV ou de volta para a mesa, pelo controle e até dentro do jogo. Veja mais abaixo.
 - **Pelo cabo:** mudo do microfone, saída de som (fone, alto-falante ou os dois) e volumes.
 - **Fica na bandeja do sistema**, pode abrir junto com o sistema e guarda os seus ajustes.
 
@@ -92,6 +93,25 @@ O aplicativo faz a ponte com o controle real pelo Bluetooth e devolve a ele a vi
 
 **Do que ele precisa no Windows:** o [usbip-win2](https://github.com/vadimgrn/usbip-win2) e o [HidHide](https://github.com/nefarius/HidHide), dois drivers de outros projetos, já assinados. Atenção: o usbip-win2 já causou tela azul em algumas máquinas. Instale por sua conta e risco.
 
+## Telas e som: da mesa para a TV pelo controle
+
+Só no Windows. Uma **cena** guarda onde a imagem aparece (só na mesa, só na TV, nas duas lado a lado ou igual nas duas), a resolução, o HDR e a saída de som. O aplicativo começa com três, Mesa, Os dois e Sofá, e você cria, renomeia e apaga as que quiser.
+
+- **Pela tela Telas e som ou pelo Menu rápido:** ✕ na cena.
+- **De qualquer lugar, até dentro do jogo:** segure L1 + R1 e um lado do direcional por 2 segundos. Soltar antes cancela. Esquerda volta sempre para a mesa. Com mais de uma cena no mesmo lado, cada toque passa para a próxima.
+- **Se a TV não mostrar nada:** ao ir só para a TV, o aplicativo pergunta se você está vendo a imagem. ✕ fica, ○ volta, e sem resposta em 15 segundos tudo volta como estava. Os LEDs do controle contam o tempo, para quem não está vendo.
+- **Se o aplicativo fechar no meio:** outro processo dele devolve a imagem.
+
+A TV e o monitor precisam estar ligados ao computador ao mesmo tempo.
+
+**O que falta:** o teste com uma TV de verdade.
+
+**O que convém saber:**
+
+- Os botões do gesto e o ✕ ou ○ da resposta também chegam ao jogo que estiver aberto.
+- Um jogo em tela cheia exclusiva cobre os avisos na tela. A troca funciona do mesmo jeito, e o controle avisa pela vibração e pelos LEDs.
+- O Windows não tem função oficial para trocar a saída de som padrão. O aplicativo usa a mesma função interna do painel de som. Se uma atualização a mudar, a imagem troca e o som fica onde está.
+
 ## O que ainda não funciona
 
 - O controle para os jogos ainda não foi testado no Windows (#33).
@@ -99,7 +119,7 @@ O aplicativo faz a ponte com o controle real pelo Bluetooth e devolve a ele a vi
 - O controle não aparece como saída de som no Windows: é o aplicativo que copia o som para ele, com um pequeno atraso.
 - O botão PS não age como o botão Xbox (#18).
 - Os testes pelo cabo USB estão suspensos neste projeto (#14).
-- No Linux e no macOS falta o teste com o controle, e ainda não há o som do PC no controle, o medidor de voz nem o controle para os jogos (#7 e #8).
+- No Linux e no macOS falta o teste com o controle, e ainda não há o som do PC no controle, o medidor de voz, o controle para os jogos nem a tela Telas e som (#7 e #8).
 
 ## Cuidados conhecidos
 
@@ -136,13 +156,13 @@ Sem opção nenhuma, ele abre direto na bandeja do sistema. Opções:
 | Opção | O que faz |
 |---|---|
 | `--janela` | Abre com a janela à vista. |
-| `--pagina=<nome>` | Abre numa tela, pelo nome que aparece na barra, em qualquer um dos idiomas: `Início`, `Luz`, `Gatilhos`, `Som`, `Touchpad`, `Testar`, `Jogos`, `Aparência`, `Sistema`, `Sobre`. |
+| `--pagina=<nome>` | Abre numa tela, pelo nome que aparece na barra, em qualquer um dos idiomas: `Início`, `Luz`, `Gatilhos`, `Som`, `Touchpad`, `Testar`, `Jogos`, `Telas e som`, `Aparência`, `Sistema`, `Sobre`. Nome com espaço vai entre aspas: `"--pagina=Telas e som"`. |
 | `--tema=<nome>` | Usa um tema nesta abertura, pelo nome que aparece na tela Aparência (por exemplo, `--tema=Escuro` ou `--tema=Dark`). |
 | `--idioma=<código>` | Usa um idioma nesta abertura, `en` ou `pt`, por cima da escolha guardada. |
 | `--demonstracao` | Usa um controle imaginário; nada do sistema é tocado. |
 | `--sair` | Fecha a cópia que já está aberta. |
 
-Os ajustes ficam em `config.ini`, na pasta de configuração do usuário (`%APPDATA%\DSR` no Windows). Quem já tinha o `ajustes.txt` de versões anteriores não perde nada: na primeira vez o aplicativo lê o arquivo antigo, grava o `config.ini`, confere que ele ficou igual e só então apaga o antigo.
+Os ajustes ficam em `config.ini`, na pasta de configuração do usuário (`%APPDATA%\DSR` no Windows). Quem já tinha o `ajustes.txt` de versões anteriores não perde nada: na primeira vez o aplicativo lê o arquivo antigo, grava o `config.ini`, confere que ele ficou igual e só então apaga o antigo. As cenas da tela Telas e som ficam em `scenes.ini`, na mesma pasta.
 
 A interface sai em inglês ou em português, e a escolha fica na tela Sistema, guardada no `config.ini` (`language`, em `[app]`). Sem escolha, vale o automático: o aplicativo segue o idioma do sistema e, se não tem esse idioma, usa o inglês. Idioma novo no código aparece sozinho na lista.
 
@@ -156,6 +176,7 @@ A interface sai em inglês ou em português, e a escolha fica na tela Sistema, g
 | `crates/hid` (`ds-hid`) | Acha, abre e conversa com o controle pelo HID do sistema, em modo usuário. |
 | `crates/usbip` (`ds-usbip`) | O protocolo USB/IP do lado do servidor. Não sabe nada do DualSense. |
 | `crates/virtual` (`ds-virtual`) | Os controles USB virtuais servidos por USB/IP: o Xbox 360 com fio e o DualSense de cabo. |
+| `crates/monitores` (`ds-monitores`) | Lê e troca os monitores, o HDR e a saída de som do Windows. Não sabe nada de controle nem de cenas. |
 | `crates/app` (`ds-app`) | O aplicativo (`dsr`). Roda em dois processos do mesmo executável: o residente, sempre ligado, cuida do controle e mora na bandeja; a janela, feita com `egui`, só existe enquanto está aberta. |
 | `crates/sonda` (`ds-sonda`) | Programa de teste que confere o núcleo contra um controle real. |
 
