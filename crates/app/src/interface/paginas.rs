@@ -161,20 +161,25 @@ impl Aplicativo {
         if let Some(aviso) = &self.aviso_da_bandeja {
             ui.colored_label(tema::AMBAR, com(t.sem_icone_na_bandeja, &[aviso]));
         }
+        // No alto: no fim da página o aviso ficava atrás da barra de baixo.
+        let sem_botoes = sem_os_botoes(self.desejado.para_jogos, estado);
+        if sem_botoes {
+            ui.colored_label(tema::AMBAR, t.jogos_sem_os_botoes);
+        }
 
         self.mapa_do_controle(ui, estado);
         ui.add_space(desenho::VAO_ENTRE_CARTOES);
         let cor_da_luz = self.cor_da_luz(ui, estado);
         self.resumo(ui, estado, cor_da_luz);
+        if sem_botoes {
+            return;
+        }
         ui.add_space(desenho::VAO_ENTRE_CARTOES);
         let para_jogos = match self.desejado.para_jogos {
             ParaJogos::Nenhum => t.jogos_veem_o_real.to_owned(),
             outro => com(t.jogos_veem, &[&outro.nome()]),
         };
         nota(ui, &para_jogos);
-        if sem_os_botoes(self.desejado.para_jogos, estado) {
-            ui.colored_label(tema::AMBAR, t.jogos_sem_os_botoes);
-        }
     }
 
     /// O controle, parado, mostrando o que está apertado.
