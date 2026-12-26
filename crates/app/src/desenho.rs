@@ -157,7 +157,7 @@ pub fn cartao_de_resumo(
         &pintor,
         Rect::from_center_size(pos2(dentro.left() + 8.0, meio_do_titulo), vec2(16.0, 16.0)),
         icone,
-        cor_do_titulo.lerp_to_gamma(p.destaque, t),
+        cor_do_titulo.lerp_to_gamma(p.destaque_em_texto(), t),
     );
     pintor.text(
         pos2(dentro.left() + 24.0, meio_do_titulo),
@@ -172,7 +172,7 @@ pub fn cartao_de_resumo(
             Align2::RIGHT_CENTER,
             "›",
             FontId::proportional(18.0),
-            p.texto_fraco.lerp_to_gamma(p.destaque, t),
+            p.texto_fraco.lerp_to_gamma(p.destaque_em_texto(), t),
         );
     }
     let area = Rect::from_min_max(pos2(dentro.left(), dentro.top() + 24.0), dentro.max);
@@ -273,7 +273,7 @@ pub fn botao_grande(
                     Vec2::splat(22.0),
                 ),
                 icone,
-                cor_do_titulo.lerp_to_gamma(p.destaque, if primario { 0.0 } else { t }),
+                cor_do_titulo.lerp_to_gamma(p.destaque_em_texto(), if primario { 0.0 } else { t }),
             );
         }
         pintor.galley(

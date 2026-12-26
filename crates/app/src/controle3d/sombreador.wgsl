@@ -32,6 +32,10 @@ struct Quadro {
     acao: vec4<f32>,
     // rgb: símbolos parados; w: 1 se as setas do direcional os seguem.
     simbolo: vec4<f32>,
+    // Metade esquerda da casca, e o touchpad. `casca` é a metade direita.
+    // O w do touchpad vale 1 numa casca de duas cores.
+    casca_esquerda: vec4<f32>,
+    touchpad: vec4<f32>,
     // Folíolos da metade esquerda: x e z das duas pontas, em milímetros.
     folhas: array<vec4<f32>, 128>,
 };
@@ -178,7 +182,23 @@ fn fs_corpo(s: Saida) -> @location(0) vec4<f32> {
     let escuro = max(1.0 - em_cima, no_miolo * em_cima);
 
     let fundo = mix(quadro.verso.rgb, cor_do_miolo(s.local.z), em_cima);
-    var base = mix(quadro.casca.rgb, fundo, escuro);
+    let lado = smoothstep(-aa, aa, s.local.x);
+    var casca = mix(quadro.casca_esquerda.rgb, quadro.casca.rgb, lado);
+    // Com duas cores, o centro é uma peça só: o vão entre o touchpad e o miolo
+    // e a parede da frente seguem a cor dele, sem emenda no meio.
+    let vao = (1.0 - smoothstep(2.6, 3.2, f.b)) * (1.0 - smoothstep(2.6, 3.2, f.g));
+    let dx = vec2<f32>(quadro.campo.z, 0.0);
+    let dz = vec2<f32>(0.0, quadro.campo.w);
+    // Para onde o miolo se afasta: para fora (a casca) ou para dentro, entre as
+    // alças.
+    let para_fora = sign(s.local.x)
+        * (textureSample(t_campo, s_campo, uv + dx).g - textureSample(t_campo, s_campo, uv - dx).g);
+    let para_a_frente =
+        textureSample(t_campo, s_campo, uv + dz).g - textureSample(t_campo, s_campo, uv - dz).g;
+    let parede = (1.0 - smoothstep(0.15, 0.3, para_fora)) * smoothstep(0.0, 0.15, para_a_frente);
+    casca = mix(casca, quadro.touchpad.rgb, max(vao, parede) * quadro.touchpad.w);
+    var base = mix(casca, fundo, escuro);
+    base = mix(base, quadro.touchpad.rgb, no_touchpad);
     var aspereza = mix(0.5, 0.66, escuro);
     aspereza = mix(aspereza, 0.26, no_touchpad);
 

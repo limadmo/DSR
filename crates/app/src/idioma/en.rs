@@ -235,7 +235,7 @@ pub const EN: Textos = Textos {
     tema_xbox_nota: "Charcoal with green",
     tema_gta6_nota: "Neon night and a black controller",
     tema_gta6_claro_nota: "Daybreak and a white controller",
-    tema_nintendo_nota: "Red and white",
+    tema_nintendo_nota: "Red, blue and graphite",
 
     jogos_ajuda: "What should the game recognize? The real controller stays connected to the \
         computer.",

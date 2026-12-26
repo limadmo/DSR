@@ -238,7 +238,7 @@ pub const PT: Textos = Textos {
     tema_xbox_nota: "Carvão com verde",
     tema_gta6_nota: "Noite de neon e controle preto",
     tema_gta6_claro_nota: "Amanhecer e controle branco",
-    tema_nintendo_nota: "Vermelho com branco",
+    tema_nintendo_nota: "Vermelho, azul e grafite",
 
     jogos_ajuda: "O que o jogo deve reconhecer? O controle de verdade continua ligado ao \
         computador.",

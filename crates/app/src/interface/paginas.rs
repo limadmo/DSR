@@ -1148,7 +1148,7 @@ impl Aplicativo {
         let escolha = self.desejado.para_jogos;
         let passo = |ui: &mut Ui, numero: &str, titulo: &str, detalhe: &str| {
             ui.horizontal_top(|ui| {
-                ui.label(RichText::new(numero).strong().color(p.destaque));
+                ui.label(RichText::new(numero).strong().color(p.destaque_em_texto()));
                 ui.vertical(|ui| {
                     ui.label(RichText::new(titulo).strong().color(p.texto));
                     if !detalhe.is_empty() {

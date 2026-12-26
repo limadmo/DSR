@@ -1044,7 +1044,7 @@ impl Aplicativo {
             |ui| {
                 let agora = ui.input(|i| i.time);
                 if let Some((aviso, _)) = self.aviso.as_ref().filter(|(_, ate)| agora < *ate) {
-                    ui.label(RichText::new(aviso).strong().color(p.destaque));
+                    ui.label(RichText::new(aviso).strong().color(p.destaque_em_texto()));
                     return;
                 }
                 let imaginario = matches!(&estado.conexao, Conexao::Conectado(a) if a.imaginario);

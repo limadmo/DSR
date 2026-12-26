@@ -480,7 +480,8 @@ struct Cores {
     /// A casca é clara (controle branco) ou escura (Midnight Black e afins).
     casca_clara: bool,
     casca: Color32,
-    casca_embaixo: Color32,
+    casca_esquerda: Color32,
+    touchpad: Color32,
     miolo: Color32,
     miolo_em_cima: Color32,
     /// Fundo das teclas translúcidas da casca.
@@ -512,8 +513,15 @@ impl Cores {
         }
     }
 
+    /// A cor da casca no pé do controle, na sombra.
+    fn embaixo(&self, casca: Color32) -> Color32 {
+        let quanto = if luminancia(casca) > 0.4 { 0.08 } else { 0.25 };
+        casca.lerp_to_gamma(Color32::BLACK, quanto)
+    }
+
     fn do_tema(p: &Paleta) -> Self {
-        let casca_clara = luminancia(p.corpo) > 0.5;
+        let casca_clara = casca_clara(p);
+        let lados = p.pele.and_then(|pele| pele.lados);
         let tom = |quanto: f32| {
             if casca_clara {
                 p.corpo.lerp_to_gamma(Color32::BLACK, quanto)
@@ -524,22 +532,20 @@ impl Cores {
         Self {
             casca_clara,
             casca: p.corpo,
-            casca_embaixo: if casca_clara {
-                p.corpo.lerp_to_gamma(Color32::BLACK, 0.08)
-            } else {
-                p.corpo.lerp_to_gamma(Color32::BLACK, 0.25)
-            },
+            casca_esquerda: lados.map_or(p.corpo, |l| l.esquerdo),
+            touchpad: lados.map_or(p.corpo, |l| l.centro),
             miolo: p.miolo,
             miolo_em_cima: p.miolo.lerp_to_gamma(Color32::WHITE, 0.07),
             tecla: p.pele.map_or(tom(0.06), |pele| pele.tecla),
-            aro: tom(0.2),
+            aro: lados.map_or(tom(0.2), |l| l.centro.lerp_to_gamma(Color32::WHITE, 0.12)),
             simbolo: p.pele.map_or(tom(0.42), |pele| pele.simbolo),
-            icone: p
-                .pele
-                .map(|pele| pele.simbolo)
-                .filter(|cor| (luminancia(*cor) - luminancia(p.corpo)).abs() > 0.3)
-                .unwrap_or(tom(0.42)),
-            sulco: tom(0.18),
+            icone: lados.map(|l| l.centro).unwrap_or(
+                p.pele
+                    .map(|pele| pele.simbolo)
+                    .filter(|cor| (luminancia(*cor) - luminancia(p.corpo)).abs() > 0.3)
+                    .unwrap_or(tom(0.42)),
+            ),
+            sulco: lados.map_or(tom(0.18), |l| l.centro.lerp_to_gamma(Color32::BLACK, 0.3)),
             analogico: p.pele.map_or(p.miolo, |pele| pele.analogico),
             ombro: p
                 .pele
@@ -549,6 +555,11 @@ impl Cores {
             pele: p.pele,
         }
     }
+}
+
+/// O controle é claro: o branco e o colorido contam, o preto e o cinza não.
+pub(crate) fn casca_clara(p: &Paleta) -> bool {
+    luminancia(p.corpo) > 0.4
 }
 
 pub(crate) fn luminancia(cor: Color32) -> f32 {
@@ -617,6 +628,17 @@ impl Pincel<'_> {
         deslocamento: Vec2,
         cor: impl Fn(Pos2) -> Color32,
     ) {
+        self.malha_em(&self.pintor, pontos, triangulos, deslocamento, cor);
+    }
+
+    fn malha_em(
+        &self,
+        pintor: &Painter,
+        pontos: &[Pos2],
+        triangulos: &[[u32; 3]],
+        deslocamento: Vec2,
+        cor: impl Fn(Pos2) -> Color32,
+    ) {
         let mut malha = Mesh::default();
         for ponto in pontos {
             malha.colored_vertex(self.m.p(*ponto + deslocamento), cor(*ponto));
@@ -624,7 +646,7 @@ impl Pincel<'_> {
         for [a, b, c] in triangulos {
             malha.add_triangle(*a, *b, *c);
         }
-        self.pintor.add(malha);
+        pintor.add(malha);
     }
 
     fn traco(&self, largura: f32, cor: Color32) -> Stroke {
@@ -775,10 +797,19 @@ fn ombros(k: &Pincel<'_>, g: &Geometria, apertados: [bool; 2]) {
 
 /// Casca clara inteira, o miolo escuro por cima e as bordas.
 fn corpo(k: &Pincel<'_>, g: &Geometria) {
-    let (casca, casca_embaixo) = (k.c.casca, k.c.casca_embaixo);
-    k.malha(&g.contorno, &g.triangulos_do_contorno, Vec2::ZERO, |p| {
-        degrade(casca, casca_embaixo, 48.0, 457.0, p.y)
-    });
+    // Cada metade cortada no meio: numa casca de uma cor só, as duas são iguais.
+    let meio = k.m.p(pos2(MEIO, 0.0)).x;
+    let (esquerda, direita) = k.pintor.clip_rect().split_left_right_at_x(meio);
+    for (parte, casca) in [(esquerda, k.c.casca_esquerda), (direita, k.c.casca)] {
+        let casca_embaixo = k.c.embaixo(casca);
+        k.malha_em(
+            &k.pintor.with_clip_rect(parte),
+            &g.contorno,
+            &g.triangulos_do_contorno,
+            Vec2::ZERO,
+            |p| degrade(casca, casca_embaixo, 48.0, 457.0, p.y),
+        );
+    }
     if let Some(pele) = k.c.pele {
         if pele.folhas {
             folhas_em_relevo(k, false);
@@ -868,15 +899,15 @@ fn touchpad(k: &Pincel<'_>, g: &Geometria, cena: &Cena<'_>, apertado: bool) {
         .iter()
         .map(|p| centro + (*p - centro) * afundar)
         .collect();
-    let (cima, baixo) = if k.c.casca_clara {
+    let (cima, baixo) = if luminancia(k.c.touchpad) > 0.5 {
         (
-            k.c.casca.lerp_to_gamma(Color32::WHITE, 0.6),
-            k.c.casca.lerp_to_gamma(Color32::BLACK, 0.04),
+            k.c.touchpad.lerp_to_gamma(Color32::WHITE, 0.6),
+            k.c.touchpad.lerp_to_gamma(Color32::BLACK, 0.04),
         )
     } else {
         (
-            k.c.casca.lerp_to_gamma(Color32::WHITE, 0.08),
-            k.c.casca.lerp_to_gamma(Color32::BLACK, 0.12),
+            k.c.touchpad.lerp_to_gamma(Color32::WHITE, 0.08),
+            k.c.touchpad.lerp_to_gamma(Color32::BLACK, 0.12),
         )
     };
     let (cima, baixo) = (

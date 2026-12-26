@@ -221,7 +221,7 @@ fn linear(cor: Color32) -> [f32; 4] {
 }
 
 fn cores_das_pecas(p: &tema::Paleta) -> CoresDasPecas {
-    let casca_clara = dualsense::luminancia(p.corpo) > 0.5;
+    let casca_clara = dualsense::casca_clara(p);
     let tecla = p
         .miolo
         .lerp_to_gamma(Color32::WHITE, if casca_clara { 0.05 } else { 0.09 });
@@ -275,8 +275,16 @@ fn bytes_do_quadro(
     p: &tema::Paleta,
     cena: &Cena<'_>,
 ) -> Vec<u8> {
-    let casca_clara = dualsense::luminancia(p.corpo) > 0.5;
+    let casca_clara = dualsense::casca_clara(p);
     let destaque = linear(p.destaque);
+    let lados = p.pele.and_then(|pele| pele.lados);
+    // A luz da cena clareia a casca. Na branca não se nota; na colorida, o tom
+    // muda, então ela entra mais escura.
+    let casca = |cor: Color32| {
+        let [r, g, b, a] = linear(cor);
+        let quanto = if lados.is_some() { 0.78 } else { 1.0 };
+        [r * quanto, g * quanto, b * quanto, a]
+    };
     let mistura = |a: [f32; 4], b: [f32; 4], t: f32| -> [f32; 4] {
         std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
     };
@@ -327,7 +335,7 @@ fn bytes_do_quadro(
     }
     valores.extend([olho.x, olho.y, olho.z, 1.0]);
     valores.extend([luz.x, luz.y, luz.z, if casca_clara { 0.82 } else { 0.95 }]);
-    valores.extend(linear(p.corpo));
+    valores.extend(casca(p.corpo));
     valores.extend(linear(p.miolo));
     valores.extend([barra[0], barra[1], barra[2], acesa]);
     valores.extend(destaque);
@@ -356,7 +364,7 @@ fn bytes_do_quadro(
     let [r, g, b, _] = linear(p.miolo);
     let (verso, acao, simbolo) = match p.pele {
         Some(pele) => (
-            linear(p.corpo),
+            linear(lados.map_or(p.corpo, |l| l.centro)),
             linear(pele.tecla),
             // O último valor diz que as setas do direcional têm a mesma cor.
             linear(pele.simbolo),
@@ -372,6 +380,10 @@ fn bytes_do_quadro(
     let relevo = if casca_clara { 0.86 } else { 0.45 };
     valores.extend([acao[0], acao[1], acao[2], relevo]);
     valores.extend(simbolo);
+    valores.extend(casca(lados.map_or(p.corpo, |l| l.esquerdo)));
+    // O último valor diz que a casca tem duas cores.
+    let [r, g, b, _] = linear(lados.map_or(p.corpo, |l| l.centro));
+    valores.extend([r, g, b, if lados.is_some() { 1.0 } else { 0.0 }]);
     for indice in 0..folhas::LIMITE {
         valores.extend(folhas.get(indice).map_or([0.0; 4], |f| {
             let ([ax, az], [bx, bz]) = (em_mm(f.de), em_mm(f.ate));

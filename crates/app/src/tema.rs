@@ -82,6 +82,17 @@ pub struct Pele {
     pub simbolo: Color32,
     /// Folhas de palmeira em relevo.
     pub folhas: bool,
+    /// Controle de duas cores. Sem ele, a casca é toda da cor do corpo.
+    pub lados: Option<Lados>,
+}
+
+/// Casca de duas cores: a metade direita é a cor do corpo.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Lados {
+    /// Metade esquerda da casca.
+    pub esquerdo: Color32,
+    /// Touchpad e costas do controle.
+    pub centro: Color32,
 }
 
 impl Pele {
@@ -127,27 +138,41 @@ impl Paleta {
         }
     }
 
-    /// Cores da barra da esquerda. Quando ela tem a cor de destaque, o que
-    /// está em cima usa a cor de texto do destaque.
-    pub fn barra(&self) -> Barra {
-        if self.lateral == self.destaque {
-            Barra {
-                fundo: self.lateral,
-                texto: self.sobre_destaque,
-                texto_fraco: self.sobre_destaque,
-                marca: self.sobre_destaque,
-                realce: Color32::BLACK,
-            }
+    /// O destaque como cor de letra. Nos temas claros, um destaque claro
+    /// escurece para se ler no cartão branco.
+    pub fn destaque_em_texto(&self) -> Color32 {
+        if !self.escura && crate::dualsense::luminancia(self.destaque) > 0.4 {
+            self.destaque.lerp_to_gamma(Color32::BLACK, 0.25)
         } else {
-            Barra {
-                fundo: self
-                    .lateral
-                    .gamma_multiply(if self.escura { 0.82 } else { 0.9 }),
-                texto: self.texto,
-                texto_fraco: self.texto_fraco,
-                marca: self.destaque,
-                realce: self.destaque,
-            }
+            self.destaque
+        }
+    }
+
+    /// Cores da barra da esquerda. Num tema claro ela pode ser escura: aí o
+    /// texto dela é claro.
+    pub fn barra(&self) -> Barra {
+        let escura = crate::dualsense::luminancia(self.lateral) < 0.5;
+        let (texto, texto_fraco) = if escura && !self.escura {
+            (
+                Color32::from_rgb(0xFF, 0xFF, 0xFF),
+                Color32::from_rgb(0xD2, 0xD3, 0xD6),
+            )
+        } else {
+            (self.texto, self.texto_fraco)
+        };
+        // A translúcida deixa passar o fundo do sistema; a escura num tema
+        // claro ficaria lavada.
+        let opacidade = match (self.escura, escura) {
+            (true, _) => 0.82,
+            (false, false) => 0.9,
+            (false, true) => 1.0,
+        };
+        Barra {
+            fundo: self.lateral.gamma_multiply(opacidade),
+            texto,
+            texto_fraco,
+            marca: self.destaque,
+            realce: self.destaque,
         }
     }
 
@@ -257,6 +282,7 @@ impl Paleta {
             tecla: Color32::from_rgb(0x1C, 0x20, 0x22),
             simbolo: Color32::from_rgb(0xE5, 0x8C, 0xCB),
             folhas: true,
+            lados: None,
         }),
     };
 
@@ -290,39 +316,44 @@ impl Paleta {
             tecla: Color32::from_rgb(0xDD, 0xE2, 0xEC),
             simbolo: Color32::from_rgb(0xC4, 0x3C, 0x92),
             folhas: true,
+            lados: None,
         }),
     };
 
-    /// Inspirada na Nintendo: a barra e os destaques no vermelho da marca, sobre
-    /// branco, e o controle branco com o miolo vermelho.
+    /// Inspirada nos controles do Nintendo Switch: o vermelho coral nos
+    /// destaques, o azul de par, o grafite na barra da esquerda e fundo claro.
     pub const NINTENDO: Self = Self {
         escura: false,
-        fundo_topo: Color32::from_rgb(0xFF, 0xFF, 0xFF),
-        fundo_base: Color32::from_rgb(0xFD, 0xE6, 0xE7),
-        lateral: Color32::from_rgb(0xE6, 0x00, 0x12),
+        fundo_topo: Color32::from_rgb(0xFA, 0xFA, 0xFB),
+        fundo_base: Color32::from_rgb(0xEC, 0xED, 0xF0),
+        lateral: Color32::from_rgb(0x32, 0x33, 0x35),
         cartao: Color32::from_rgb(0xFF, 0xFF, 0xFF),
-        borda: Color32::from_rgb(0xF3, 0xCF, 0xD2),
-        texto: Color32::from_rgb(0x24, 0x24, 0x24),
-        texto_fraco: Color32::from_rgb(0x5C, 0x5C, 0x5C),
-        destaque: Color32::from_rgb(0xE6, 0x00, 0x12),
-        destaque_2: Color32::from_rgb(0xFF, 0x6A, 0x5E),
-        sobre_destaque: Color32::from_rgb(0xFF, 0xFF, 0xFF),
-        corpo: Color32::from_rgb(0xF3, 0xF3, 0xF4),
-        miolo: Color32::from_rgb(0xE6, 0x00, 0x12),
-        tecla: Color32::from_rgb(0xF7, 0xE4, 0xE5),
+        borda: Color32::from_rgb(0xDD, 0xDE, 0xE2),
+        texto: Color32::from_rgb(0x24, 0x25, 0x27),
+        texto_fraco: Color32::from_rgb(0x59, 0x5B, 0x60),
+        destaque: Color32::from_rgb(0xEB, 0x5D, 0x51),
+        destaque_2: Color32::from_rgb(0x4E, 0xBA, 0xDD),
+        sobre_destaque: Color32::from_rgb(0x1A, 0x1B, 0x1D),
+        corpo: Color32::from_rgb(0xEB, 0x5D, 0x51),
+        miolo: Color32::from_rgb(0x3A, 0x3B, 0x3D),
+        tecla: Color32::from_rgb(0xE8, 0xE9, 0xEC),
         pele: Some(Pele {
             miolo: [
-                (185.0, Color32::from_rgb(0xEC, 0x10, 0x22)),
-                (232.0, Color32::from_rgb(0xE6, 0x00, 0x12)),
-                (280.0, Color32::from_rgb(0xDA, 0x00, 0x11)),
-                (330.0, Color32::from_rgb(0xC8, 0x00, 0x0F)),
-                (445.0, Color32::from_rgb(0xAC, 0x00, 0x0D)),
+                (185.0, Color32::from_rgb(0x40, 0x41, 0x43)),
+                (232.0, Color32::from_rgb(0x3C, 0x3D, 0x3F)),
+                (280.0, Color32::from_rgb(0x38, 0x39, 0x3B)),
+                (330.0, Color32::from_rgb(0x34, 0x35, 0x37)),
+                (445.0, Color32::from_rgb(0x2D, 0x2E, 0x30)),
             ],
-            analogico: Color32::from_rgb(0x2E, 0x2E, 0x30),
-            ombro: Color32::from_rgb(0x38, 0x38, 0x3A),
-            tecla: Color32::from_rgb(0x33, 0x33, 0x36),
-            simbolo: Color32::from_rgb(0xFF, 0xFF, 0xFF),
+            analogico: Color32::from_rgb(0x24, 0x25, 0x27),
+            ombro: Color32::from_rgb(0x2B, 0x2C, 0x2E),
+            tecla: Color32::from_rgb(0x2B, 0x2C, 0x2E),
+            simbolo: Color32::from_rgb(0xDC, 0xDD, 0xE0),
             folhas: false,
+            lados: Some(Lados {
+                esquerdo: Color32::from_rgb(0x4E, 0xBA, 0xDD),
+                centro: Color32::from_rgb(0x3A, 0x3B, 0x3D),
+            }),
         }),
     };
 }
@@ -608,7 +639,7 @@ pub(crate) mod testes {
                 ("destaque", p.sobre_destaque, p.destaque),
                 ("item da barra", b.texto, p.lateral),
                 ("grupo da barra", b.texto_fraco, p.lateral),
-                ("marca da barra", b.marca, p.lateral),
+                ("destaque escrito", p.destaque_em_texto(), p.cartao),
             ];
             for fundo in [p.fundo_topo, p.fundo_base, p.cartao, p.tecla] {
                 pares.push(("texto", p.texto, fundo));
@@ -617,6 +648,9 @@ pub(crate) mod testes {
             for sinal in [VERDE, AMBAR] {
                 pares.push(("aviso", p.em_texto(sinal), p.cartao));
             }
+            // A marca é ícone e letra grande: o mínimo é menor.
+            let c = contraste(b.marca, p.lateral);
+            assert!(c >= 3.0, "{tema:?}, marca da barra: {c}");
             for (nome, letra, fundo) in pares {
                 let c = contraste(letra, fundo);
                 assert!(c >= 4.5, "{tema:?}, {nome}: {c}");
