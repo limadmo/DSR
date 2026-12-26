@@ -18,7 +18,7 @@
 use std::fmt;
 
 use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup};
-use eframe::wgpu::{Backends, DeviceType};
+use eframe::wgpu::{Backends, DeviceType, Dx12SwapchainKind};
 
 use crate::sistema;
 
@@ -90,6 +90,22 @@ pub fn tentativas() -> Vec<Tentativa> {
         tem_outra: true,
     };
     vec![primeira, ultima]
+}
+
+/// Como [`tentativas`], para uma janela com partes transparentes. No Windows
+/// o DirectX 12 só faz transparência por um caminho próprio, que não é o de
+/// sempre.
+pub fn tentativas_transparentes() -> Vec<Tentativa> {
+    let mut todas = tentativas();
+    for tentativa in &mut todas {
+        if let WgpuSetup::CreateNew(novo) = &mut tentativa.configuracao.wgpu_setup {
+            novo.instance_descriptor
+                .backend_options
+                .dx12
+                .presentation_system = Dx12SwapchainKind::DxgiFromVisual;
+        }
+    }
+    todas
 }
 
 /// As APIs da primeira tentativa, se a escolha do sistema valer: a pessoa

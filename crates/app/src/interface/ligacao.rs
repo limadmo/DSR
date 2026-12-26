@@ -22,6 +22,7 @@ use eframe::egui;
 
 use crate::canal::{self, Ola, ParaAInterface, ParaOResidente};
 use crate::idioma::{com, t};
+use crate::monitores::mensagens::Situacao;
 use crate::servico::Estado;
 
 /// Quanto esperar pela primeira mensagem do residente. Ele a manda assim que
@@ -29,7 +30,7 @@ use crate::servico::Estado;
 const ESPERA_PELO_OLA: Duration = Duration::from_secs(5);
 
 /// O que o residente pede à janela.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Recado {
     /// Vir para a frente.
     Mostrar,
@@ -37,6 +38,8 @@ pub enum Recado {
     Fechar,
     /// Problema ao gravar os ajustes, ou `None` quando voltou a dar certo.
     AvisoDosAjustes(Option<String>),
+    /// Os monitores, as cenas ou a cena de agora mudaram.
+    Monitores(Box<Situacao>),
 }
 
 /// A ligação com o residente.
@@ -164,6 +167,9 @@ impl Leitor {
                             janela.request_repaint_after(espera);
                         }
                     }
+                }
+                Ok(Some(ParaAInterface::Monitores(situacao))) => {
+                    self.dar(Recado::Monitores(situacao));
                 }
                 Ok(Some(ParaAInterface::Mostrar)) => self.dar(Recado::Mostrar),
                 Ok(Some(ParaAInterface::Fechar)) => self.dar(Recado::Fechar),

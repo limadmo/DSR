@@ -11,7 +11,12 @@
 //!   quando pedem, com o argumento [`residente::MODO_INTERFACE`], e ela
 //!   termina quando a janela fecha.
 //!
-//! Os dois conversam pelo [`canal`]. Abrir o aplicativo de novo traz a janela
+//! Dois processos curtos aparecem na troca de monitor pelo controle
+//! ([`monitores`]): o aviso por cima do jogo, com o argumento
+//! [`monitores::avisos::MODO_AVISO`], e o que devolve a imagem se o residente
+//! cair no meio, com [`monitores::volta::MODO_VOLTA`].
+//!
+//! Os dois primeiros conversam pelo [`canal`]. Abrir o aplicativo de novo traz a janela
 //! da cópia que já está rodando, e `--sair` encerra essa cópia.
 //!
 //! O código é um só para Windows, Linux e macOS; o que cada sistema faz do seu
@@ -35,6 +40,7 @@ mod inicio;
 mod instancia;
 mod interface;
 mod luz;
+mod monitores;
 mod ponteiro;
 mod preferencias;
 mod residente;
@@ -64,7 +70,16 @@ fn main() -> ExitCode {
     let argumentos: Vec<String> = std::env::args().skip(1).collect();
     // Antes de qualquer texto: o idioma vale para o processo inteiro.
     idioma::escolher(&argumentos);
-    let resultado = if argumentos.iter().any(|a| a == residente::MODO_INTERFACE) {
+    if argumentos.iter().any(|a| a == monitores::volta::MODO_VOLTA) {
+        devolver_os_monitores();
+        return ExitCode::SUCCESS;
+    }
+    let resultado = if argumentos
+        .iter()
+        .any(|a| a == monitores::avisos::MODO_AVISO)
+    {
+        interface::aviso::abrir()
+    } else if argumentos.iter().any(|a| a == residente::MODO_INTERFACE) {
         abrir_a_interface(&argumentos)
     } else {
         ficar_residente(&argumentos)
@@ -75,6 +90,17 @@ fn main() -> ExitCode {
             eprintln!("dsr: {erro}");
             ExitCode::FAILURE
         }
+    }
+}
+
+/// O processo que espera o residente e, se ele cair no meio de uma troca de
+/// monitor, põe a imagem de volta.
+fn devolver_os_monitores() {
+    if let (Ok(pasta), Some(mut maquina)) = (
+        inicio::pasta_de_configuracao(),
+        sistema::monitores::maquina(),
+    ) {
+        monitores::volta::esperar(&pasta, maquina.as_mut(), std::io::stdin());
     }
 }
 

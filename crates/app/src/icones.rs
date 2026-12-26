@@ -27,6 +27,8 @@ pub enum Icone {
     Sensores,
     /// Alto-falante com duas ondas.
     Audio,
+    /// Um monitor e uma TV.
+    Monitores,
     /// Círculo meio claro, meio escuro.
     Temas,
     /// Engrenagem com um furo no meio.
@@ -57,6 +59,7 @@ pub fn desenhar(pintor: &egui::Painter, rect: egui::Rect, icone: Icone, cor: egu
         Icone::Touchpad => touchpad(&t),
         Icone::Sensores => sensores(&t),
         Icone::Audio => audio(&t),
+        Icone::Monitores => monitores(&t),
         Icone::Temas => temas(&t),
         Icone::Configuracoes => configuracoes(&t),
         Icone::Sobre => sobre(&t),
@@ -280,6 +283,31 @@ fn audio(t: &Tela) {
     }
 }
 
+/// Monitores: a TV atrás e o monitor da mesa na frente.
+fn monitores(t: &Tela<'_>) {
+    let caixa = |x: f32, y: f32, l: f32, a: f32, r: f32| {
+        let area = Rect::from_min_max(t.p(x, y), t.p(x + l, y + a));
+        t.pintor
+            .rect_stroke(area, t.d(r), t.traco, egui::StrokeKind::Middle);
+    };
+    // A TV: só o que aparece por trás do monitor.
+    t.linha(&[
+        (6.0, 8.0),
+        (6.0, 6.0),
+        (7.5, 4.5),
+        (19.5, 4.5),
+        (21.0, 6.0),
+        (21.0, 13.5),
+        (19.5, 15.0),
+        (14.0, 15.0),
+    ]);
+    t.linha(&[(17.5, 15.0), (17.5, 19.0)]);
+    t.linha(&[(15.0, 19.0), (20.0, 19.0)]);
+    caixa(2.5, 10.5, 8.5, 6.3, 1.2);
+    t.linha(&[(6.75, 17.0), (6.75, 19.3)]);
+    t.linha(&[(4.5, 19.3), (9.0, 19.3)]);
+}
+
 /// Temas: círculo dividido, metade vazada (claro) e metade cheia (escuro).
 fn temas(t: &Tela) {
     let mut metade = Vec::new();
@@ -332,13 +360,14 @@ mod testes {
     use super::*;
 
     /// Todos os ícones.
-    const TODOS: [Icone; 9] = [
+    const TODOS: [Icone; 10] = [
         Icone::Controle,
         Icone::Luz,
         Icone::Gatilhos,
         Icone::Touchpad,
         Icone::Sensores,
         Icone::Audio,
+        Icone::Monitores,
         Icone::Temas,
         Icone::Configuracoes,
         Icone::Sobre,

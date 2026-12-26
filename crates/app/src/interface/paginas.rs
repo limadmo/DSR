@@ -213,6 +213,7 @@ impl Aplicativo {
         if mudou {
             self.aplicar();
         }
+        self.cenas_no_menu(ui);
         ui.add_space(desenho::VAO_ENTRE_CARTOES);
         if desenho::botao_grande(ui, None, t.voltar_a_tela_anterior, "", true, 56.0).clicked() {
             self.voltar(ui.ctx());

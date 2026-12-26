@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 use ds_hid::{Controle, Hid, Leitura as Lido};
 use ds_nucleo::Transporte;
 use ds_nucleo::calibracao::Calibracao;
-use ds_nucleo::entrada::{self, Analogico, Entrada};
+use ds_nucleo::entrada::{self, Analogico, Direcional, Entrada};
 use ds_nucleo::gatilho::EfeitoGatilho;
 use ds_nucleo::microfone::BYTES_DO_PACOTE;
 use ds_nucleo::saida::{Cor, ModoDeVibracao, Saida, SaidaDeAudio, TAMANHO_COMUM};
@@ -34,6 +34,8 @@ use crate::controle_virtual::{
 use crate::demonstracao;
 use crate::idioma::{com, t};
 use crate::luz::{EfeitoDeLuz, Luz};
+use crate::monitores::cenas::Lado;
+use crate::monitores::gesto::Teclas;
 use crate::ponteiro::Ponteiro;
 use crate::sensores::{Inclinacao, Leitura, Movimento};
 use crate::som_do_pc::{self, Escuta, Parada, Transmissao};
@@ -92,6 +94,18 @@ const QUADROS_DE_SOM_POR_VOLTA: usize = 4;
 const QUADROS_PARA_DESLIGAR_O_MICROFONE: u32 = 6;
 /// Quanto o medidor de voz cai a cada pacote de 10 ms sem voz mais alta.
 const QUEDA_DO_MEDIDOR: f32 = 0.9;
+/// O pulso de vibração da troca de monitor: força, duração e pausa.
+const FORCA_DO_PULSO: u8 = 170;
+const DURACAO_DO_PULSO: Duration = Duration::from_millis(140);
+const ENTRE_PULSOS: Duration = Duration::from_millis(130);
+/// Barra de luz enquanto a troca de monitor espera a resposta: âmbar.
+const COR_DA_CONTAGEM: Cor = Cor {
+    vermelho: 255,
+    verde: 120,
+    azul: 0,
+};
+/// Na contagem de 15 segundos, quanto dura cada uma das cinco luzes.
+const SEGUNDOS_POR_LUZ: f32 = 3.0;
 /// Sem pacote de voz por este tempo, a voz deixou de chegar.
 const VOZ_SUMIDA: Duration = Duration::from_secs(1);
 
@@ -345,6 +359,12 @@ pub enum Comando {
     /// Com o controle parado, tira o desvio do giroscópio e marca a posição
     /// de repouso da inclinação.
     ZerarSensores,
+    /// Vibra esta quantidade de vezes, em pulsos curtos: o recado da troca de
+    /// monitor para quem não está vendo a tela.
+    Pulsos(u8),
+    /// Conta nas luzes de jogador até este instante, com a barra em âmbar. Com
+    /// `None`, as luzes voltam às da pessoa.
+    Contagem(Option<Instant>),
     /// Para o serviço: solta o mouse e deixa os gatilhos livres.
     Encerrar,
 }
@@ -372,8 +392,10 @@ impl Servico {
     /// Começa o serviço. `avisar` é chamado quando o estado muda, com o tipo
     /// da mudança, para a interface se redesenhar se o que mudou aparece na
     /// tela. As teclas avisam no máximo umas 30 vezes por segundo; os
-    /// sensores e a voz, que mudam a cada relatório, não avisam. Com
-    /// `demonstracao`, usa o controle imaginário em vez do HID.
+    /// sensores e a voz, que mudam a cada relatório, não avisam.
+    /// `avisar_o_gesto` recebe na hora o que interessa à troca de monitor
+    /// ([`crate::monitores::gesto`]), e só isso. Com `demonstracao`, usa o
+    /// controle imaginário em vez do HID.
     ///
     /// # Errors
     ///
@@ -382,6 +404,7 @@ impl Servico {
         desejado: Desejado,
         demonstracao: bool,
         avisar: impl Fn(Mudanca) + Send + 'static,
+        avisar_o_gesto: impl Fn(Teclas) + Send + 'static,
     ) -> std::io::Result<Self> {
         let (comandos, recebidos) = mpsc::channel();
         let estado = Arc::new(Mutex::new(Estado::default()));
@@ -389,7 +412,12 @@ impl Servico {
         let linha = thread::Builder::new()
             .name("servico-do-controle".to_owned())
             .spawn(move || {
-                let trabalho = Trabalho::novo(desejado, compartilhado, Box::new(avisar));
+                let trabalho = Trabalho::novo(
+                    desejado,
+                    compartilhado,
+                    Box::new(avisar),
+                    Box::new(avisar_o_gesto),
+                );
                 if demonstracao {
                     trabalho.demonstrar(&recebidos);
                 } else {
@@ -407,6 +435,11 @@ impl Servico {
     pub fn enviar(&self, comando: Comando) {
         // Só falha se a thread terminou, e aí não há a quem pedir.
         let _ = self.comandos.send(comando);
+    }
+
+    /// Por onde outra thread manda pedidos.
+    pub fn pedidos(&self) -> Sender<Comando> {
+        self.comandos.clone()
     }
 
     /// Cópia do estado mais recente.
@@ -508,6 +541,15 @@ struct Trabalho {
     ultimo_relatorio: Instant,
     /// Última vibração que um jogo pediu ao Xbox virtual.
     vibracao_do_jogo: (u8, u8),
+    /// Pulsos de vibração que ainda faltam, e quando começa o próximo.
+    pulsos: Option<(u8, Instant)>,
+    /// Até quando as luzes contam.
+    contagem: Option<Instant>,
+    /// Luzes acesas na contagem, como foram mandadas ao controle.
+    luzes_da_contagem: Option<u8>,
+    /// O gesto dos monitores, como foi avisado pela última vez.
+    teclas_do_gesto: Teclas,
+    avisar_o_gesto: Box<dyn Fn(Teclas) + Send>,
 }
 
 impl Trabalho {
@@ -515,6 +557,7 @@ impl Trabalho {
         desejado: Desejado,
         estado: Arc<Mutex<Estado>>,
         avisar: Box<dyn Fn(Mudanca) + Send>,
+        avisar_o_gesto: Box<dyn Fn(Teclas) + Send>,
     ) -> Self {
         let agora = Instant::now();
         Self {
@@ -554,6 +597,11 @@ impl Trabalho {
             proxima_ligacao_do_virtual: agora,
             ultimo_relatorio: agora,
             vibracao_do_jogo: (0, 0),
+            pulsos: None,
+            contagem: None,
+            luzes_da_contagem: None,
+            teclas_do_gesto: Teclas::default(),
+            avisar_o_gesto,
         }
     }
 
@@ -586,6 +634,8 @@ impl Trabalho {
                         Some(PainelVirtual::DualSense(p)) => p.soltar(),
                         None => {}
                     }
+                    // Nem o gesto fica pela metade.
+                    self.acompanhar_o_gesto(None);
                     // Sem o controle, a captura do som não fica aberta.
                     self.parar_o_som();
                     self.desligar_o_medidor_pela_queda();
@@ -698,6 +748,7 @@ impl Trabalho {
             return Seguir::Continuar;
         }
         self.ultima_cor_enviada = Some(cor);
+        self.luzes_da_contagem = None;
         let agora = Instant::now();
         self.inicio_da_janela = agora;
         self.relatorios_na_janela = 0;
@@ -740,6 +791,8 @@ impl Trabalho {
                 }
             }
             self.parar_vibracao_se_acabou(&mut controle);
+            self.pulsar(&mut controle);
+            self.contar_nas_luzes(&mut controle);
             self.animar_luz(&mut controle);
             self.cuidar_do_som(&mut controle);
             self.cuidar_do_virtual(&mut controle);
@@ -809,6 +862,9 @@ impl Trabalho {
             && !self.desejado.medidor_de_voz
             && self.quadros_para_desligar_o_microfone == 0
             && self.fim_da_vibracao.is_none()
+            && self.pulsos.is_none()
+            && self.contagem.is_none()
+            && self.luzes_da_contagem.is_none()
             && !self.desejado.luz.efeito.animado()
     }
 
@@ -852,6 +908,8 @@ impl Trabalho {
                     let saida = desejado.saida(controle.transporte(), cor);
                     self.enviar(controle, &saida);
                     self.ultima_cor_enviada = Some(cor);
+                    // Durante a contagem, as luzes voltam a ser dela.
+                    self.luzes_da_contagem = None;
                 }
             }
             Comando::Vibrar {
@@ -877,6 +935,8 @@ impl Trabalho {
                 }
             }
             Comando::ZerarSensores => self.inclinacao.zerar(),
+            Comando::Pulsos(quantos) => self.pulsos = Some((quantos, Instant::now())),
+            Comando::Contagem(ate) => self.contagem = ate,
             Comando::Encerrar => {
                 self.despedir(controle);
                 return Seguir::Parar;
@@ -1169,6 +1229,9 @@ impl Trabalho {
     /// Manda o próximo quadro da luz, se o efeito muda com o tempo ou com a
     /// bateria. A luz fixa só é enviada quando a interface pede.
     fn animar_luz(&mut self, controle: &mut Controle) {
+        if self.contagem.is_some() {
+            return;
+        }
         let efeito = self.desejado.luz.efeito;
         let intervalo = if efeito.animado() {
             INTERVALO_DA_LUZ_ANIMADA
@@ -1186,6 +1249,69 @@ impl Trabalho {
         if self.ultima_cor_enviada != Some(cor) {
             self.enviar(controle, &Saida::nova().com_barra_de_luz(cor));
             self.ultima_cor_enviada = Some(cor);
+        }
+    }
+
+    /// Dá o próximo pulso de vibração, se já é hora.
+    fn pulsar(&mut self, controle: &mut Controle) {
+        let Some((faltam, quando)) = self.pulsos else {
+            return;
+        };
+        let agora = Instant::now();
+        if agora < quando {
+            return;
+        }
+        self.pulsos = match faltam {
+            0 => None,
+            _ => {
+                let saida = Saida::nova().com_vibracao(
+                    FORCA_DO_PULSO,
+                    FORCA_DO_PULSO,
+                    self.modo_de_vibracao,
+                );
+                self.enviar(controle, &saida);
+                self.fim_da_vibracao = Some(agora + DURACAO_DO_PULSO);
+                (faltam > 1).then(|| (faltam - 1, agora + DURACAO_DO_PULSO + ENTRE_PULSOS))
+            }
+        };
+    }
+
+    /// Enquanto a troca de monitor espera a resposta, a barra fica âmbar e as
+    /// cinco luzes de jogador apagam uma a uma. No fim, tudo volta ao que a
+    /// pessoa escolheu.
+    fn contar_nas_luzes(&mut self, controle: &mut Controle) {
+        let Some(ate) = self.contagem else {
+            if self.luzes_da_contagem.take().is_some() {
+                let cor = self.cor_da_luz();
+                let saida = Saida::nova()
+                    .com_barra_de_luz(cor)
+                    .com_leds_de_jogador(self.desejado.leds_de_jogador);
+                self.enviar(controle, &saida);
+                self.ultima_cor_enviada = Some(cor);
+            }
+            return;
+        };
+        let luzes = luzes_da_contagem(ate.saturating_duration_since(Instant::now()));
+        if self.luzes_da_contagem != Some(luzes) {
+            self.luzes_da_contagem = Some(luzes);
+            let saida = Saida::nova()
+                .com_barra_de_luz(COR_DA_CONTAGEM)
+                .com_leds_de_jogador(luzes);
+            self.enviar(controle, &saida);
+        }
+    }
+
+    /// Avisa a troca de monitor do que mudou no gesto dela. Quase todo
+    /// relatório não muda nada aqui, e o que é do jogo fica no jogo: o
+    /// direcional só conta com L1 e R1 presos, e o ✕ e o ○, com a pergunta
+    /// aberta.
+    fn acompanhar_o_gesto(&mut self, entrada: Option<&Entrada>) {
+        let teclas = entrada.map_or_else(Teclas::default, |entrada| {
+            teclas_do_gesto(entrada, self.contagem.is_some())
+        });
+        if teclas != self.teclas_do_gesto {
+            self.teclas_do_gesto = teclas;
+            (self.avisar_o_gesto)(teclas);
         }
     }
 
@@ -1234,6 +1360,7 @@ impl Trabalho {
     fn receber(&mut self, entrada: Entrada) {
         self.relatorios_na_janela = self.relatorios_na_janela.saturating_add(1);
         self.bateria = entrada.bateria.percentual.min(100);
+        self.acompanhar_o_gesto(Some(&entrada));
         let instante = self.instante_do_relatorio(entrada.marca_de_tempo_dos_sensores);
         if self.mouse_ligado && self.mouse_permitido {
             let eventos = self
@@ -1371,6 +1498,40 @@ impl Trabalho {
     }
 }
 
+/// O que interessa à troca de monitor num relatório.
+fn teclas_do_gesto(entrada: &Entrada, perguntando: bool) -> Teclas {
+    let ombros = entrada.botoes.l1() && entrada.botoes.r1();
+    let direcional = entrada.direcional;
+    let lado = match direcional {
+        Direcional::Esquerda => Some(Lado::Esquerda),
+        Direcional::Cima => Some(Lado::Cima),
+        Direcional::Direita => Some(Lado::Direita),
+        Direcional::Baixo => Some(Lado::Baixo),
+        _ => None,
+    };
+    Teclas {
+        ombros,
+        lado: lado.filter(|_| ombros),
+        diagonal: ombros && lado.is_none() && direcional != Direcional::Neutro,
+        xis: perguntando && entrada.botoes.xis(),
+        circulo: perguntando && entrada.botoes.circulo(),
+    }
+}
+
+/// Luzes de jogador acesas com este tempo pela frente: cinco no começo dos 15
+/// segundos, uma no fim, da esquerda para a direita.
+fn luzes_da_contagem(falta: Duration) -> u8 {
+    let acesas = falta.as_secs_f32() / SEGUNDOS_POR_LUZ;
+    match acesas.ceil() {
+        a if a <= 0.0 => 0,
+        a if a <= 1.0 => 0b0_0001,
+        a if a <= 2.0 => 0b0_0011,
+        a if a <= 3.0 => 0b0_0111,
+        a if a <= 4.0 => 0b0_1111,
+        _ => 0b1_1111,
+    }
+}
+
 /// O controle está calado há tempo demais para ainda estar ligado?
 fn silencio_e_queda(ultimo_relatorio: Instant, agora: Instant) -> bool {
     agora.saturating_duration_since(ultimo_relatorio) >= SILENCIO_QUE_E_QUEDA
@@ -1434,6 +1595,7 @@ mod testes {
             Desejado::PADRAO,
             Arc::new(Mutex::new(Estado::default())),
             Box::new(move |mudanca| anotar.lock().expect("avisos").push(mudanca)),
+            Box::new(|_| {}),
         );
         trabalho.mouse_permitido = false;
         (trabalho, avisos)
@@ -1688,5 +1850,77 @@ mod testes {
         // O relógio que recomeça do zero também não faz o instante voltar.
         let recomeco = trabalho.instante_do_relatorio(5);
         assert!(recomeco >= salto);
+    }
+
+    #[test]
+    fn o_gesto_so_ouve_o_direcional_com_os_ombros_presos() {
+        // Primeiro byte: direcional e teclas de face. Segundo: L1 e R1.
+        let relatorio = |direcional: u8, face: u8, ombros: u8| {
+            let mut dados = com(0, BOTOES, direcional | face);
+            dados[BOTOES + 1] = ombros;
+            ler(&dados)
+        };
+        let parado = Teclas::default();
+        assert_eq!(teclas_do_gesto(&relatorio(2, 0x20, 0), false), parado);
+        assert_eq!(teclas_do_gesto(&relatorio(2, 0, 1), false), parado);
+        let preso = teclas_do_gesto(&relatorio(2, 0x20, 3), false);
+        assert_eq!((preso.ombros, preso.lado), (true, Some(Lado::Direita)));
+        assert!(!preso.xis, "sem pergunta, o ✕ é do jogo");
+        let diagonal = teclas_do_gesto(&relatorio(1, 0, 3), false);
+        assert_eq!((diagonal.lado, diagonal.diagonal), (None, true));
+        // Com a pergunta aberta, o ✕ (0x20) e o ○ (0x40) são a resposta.
+        let resposta = teclas_do_gesto(&relatorio(8, 0x20, 0), true);
+        assert!(resposta.xis && !resposta.circulo);
+        assert!(teclas_do_gesto(&relatorio(8, 0x40, 0), true).circulo);
+    }
+
+    #[test]
+    fn o_gesto_avisa_na_hora_e_so_quando_muda() {
+        let (mut trabalho, _) = trabalho();
+        let ouvidos = Arc::new(Mutex::new(Vec::new()));
+        let anotar = Arc::clone(&ouvidos);
+        trabalho.avisar_o_gesto = Box::new(move |teclas| {
+            anotar
+                .lock()
+                .expect("gesto")
+                .push((teclas.ombros, teclas.lado));
+        });
+        let mut segurando = com(0, BOTOES, 6);
+        segurando[BOTOES + 1] = 3;
+        for relatorio in [parado(0), com(0, BOTOES, 0x28), segurando, segurando] {
+            trabalho.receber(ler(&relatorio));
+        }
+        assert_eq!(
+            *ouvidos.lock().expect("gesto"),
+            [(true, Some(Lado::Esquerda))]
+        );
+        // O controle caiu com o gesto no meio.
+        trabalho.acompanhar_o_gesto(None);
+        assert_eq!(ouvidos.lock().expect("gesto").last(), Some(&(false, None)));
+    }
+
+    #[test]
+    fn as_luzes_contam_os_quinze_segundos_de_cinco_a_nenhuma() {
+        let acesas =
+            |segundos: f32| luzes_da_contagem(Duration::from_secs_f32(segundos)).count_ones();
+        assert_eq!(acesas(15.0), 5);
+        assert_eq!(acesas(12.1), 5);
+        assert_eq!(acesas(11.9), 4);
+        assert_eq!(acesas(3.1), 2);
+        assert_eq!(acesas(0.1), 1);
+        assert_eq!(acesas(0.0), 0);
+    }
+
+    #[test]
+    fn com_a_contagem_ou_os_pulsos_nao_le_em_lotes() {
+        let (mut trabalho, _) = trabalho();
+        largar_o_controle(&mut trabalho);
+        assert!(trabalho.pode_ler_em_lotes());
+        trabalho.atender(Comando::Contagem(Some(Instant::now())), None);
+        assert!(!trabalho.pode_ler_em_lotes());
+        trabalho.atender(Comando::Contagem(None), None);
+        assert!(trabalho.pode_ler_em_lotes());
+        trabalho.atender(Comando::Pulsos(2), None);
+        assert!(!trabalho.pode_ler_em_lotes());
     }
 }

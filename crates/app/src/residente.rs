@@ -23,7 +23,7 @@ use std::io::{BufReader, Write};
 use std::net::TcpListener;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, SyncSender};
+use std::sync::mpsc::{self, Sender, SyncSender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -39,9 +39,16 @@ use crate::guardados::Guardados;
 use crate::idioma::{self, com, t};
 use crate::inicio;
 use crate::instancia;
+use crate::monitores::avisos::EmOutroProcesso;
+use crate::monitores::imaginaria::{Imaginaria, SemRede};
+use crate::monitores::mensagens::{DaTela, Situacao};
+use crate::monitores::trabalho::{Monitores, Pecas, Pedido as AosMonitores};
+use crate::monitores::troca::{Maquina, Rede};
+use crate::monitores::volta::RedeDeVerdade;
 use crate::servico::{
     Comando, Conexao, Desejado, Estado, Mudanca, Servico, Vigia, nome_do_transporte,
 };
+use crate::sistema;
 
 /// Argumento com que o residente abre o processo da interface.
 pub const MODO_INTERFACE: &str = "--interface";
@@ -68,6 +75,8 @@ enum Aviso {
     DaInterface(u64, ParaOResidente),
     /// A interface de número tal terminou.
     InterfaceSaiu(u64),
+    /// Os monitores, as cenas ou a cena de agora mudaram.
+    Monitores(Box<Situacao>),
 }
 
 /// O que a pessoa escolheu, como vale agora, e o que falta gravar.
@@ -326,6 +335,10 @@ struct Residente {
     /// A porta da cópia única, até a thread que a atende começar.
     escuta: Option<TcpListener>,
     servico: Servico,
+    /// A troca de monitor pelo controle, onde o sistema a tem.
+    monitores: Option<Monitores>,
+    /// A última situação deles, para a janela que abrir.
+    situacao_dos_monitores: Option<Box<Situacao>>,
     escolhas: Escolhas,
     /// Problema ao ler ou gravar os ajustes.
     aviso_dos_ajustes: Option<String>,
@@ -380,7 +393,7 @@ pub fn rodar(argumentos: &[String], escuta: Option<TcpListener>) -> Result<(), S
     };
 
     let mut construtor = EventLoop::<Aviso>::with_user_event();
-    crate::sistema::preparar_o_laco_do_residente(&mut construtor);
+    sistema::preparar_o_laco_do_residente(&mut construtor);
     let laco = construtor
         .build()
         .map_err(|e| com(t().erro_laco_nao_comecou, &[&e]))?;
@@ -389,20 +402,30 @@ pub fn rodar(argumentos: &[String], escuta: Option<TcpListener>) -> Result<(), S
     idioma::usar(ajustes.idioma);
     let escolhas = Escolhas::novas(ajustes);
     let a_vista = Arc::new(AtomicBool::new(false));
+    let (aos_monitores, recebidos) = mpsc::channel();
     let servico = {
         let (proxy, a_vista) = (proxy.clone(), Arc::clone(&a_vista));
-        Servico::iniciar(escolhas.desejado(), demonstracao, move |mudanca| {
+        let aos_monitores = aos_monitores.clone();
+        let avisar = move |mudanca| {
             // A situação vale sempre: a bandeja a mostra. As teclas só valem
             // com a janela à vista; sem ela, o residente segue dormindo.
             if mudanca == Mudanca::Situacao || a_vista.load(Ordering::Relaxed) {
                 let _ = proxy.send_event(Aviso::Servico(mudanca));
             }
-        })
-        .map_err(|e| com(t().erro_servico, &[&e]))?
+        };
+        // Onde não há a troca de monitor ninguém ouve, e tanto faz.
+        let gesto = move |teclas| {
+            let _ = aos_monitores.send(AosMonitores::Teclas(teclas));
+        };
+        Servico::iniciar(escolhas.desejado(), demonstracao, avisar, gesto)
+            .map_err(|e| com(t().erro_servico, &[&e]))?
     };
     if let Some(comando) = escolhas.ao_comecar() {
         servico.enviar(comando);
     }
+
+    let monitores = pecas_dos_monitores(demonstracao, &aos_monitores, &servico, &proxy)
+        .and_then(|pecas| Monitores::iniciar(aos_monitores, recebidos, pecas).ok());
 
     let mut residente = Residente {
         proxy,
@@ -415,6 +438,8 @@ pub fn rodar(argumentos: &[String], escuta: Option<TcpListener>) -> Result<(), S
         abrir_ao_comecar: argumentos.iter().any(|a| a == "--janela"),
         escuta,
         servico,
+        monitores,
+        situacao_dos_monitores: None,
         escolhas,
         aviso_dos_ajustes,
         aviso_do_inicio,
@@ -428,6 +453,36 @@ pub fn rodar(argumentos: &[String], escuta: Option<TcpListener>) -> Result<(), S
     };
     laco.run_app(&mut residente)
         .map_err(|e| com(t().erro_laco_parou, &[&e]))
+}
+
+/// O que a troca de monitor usa: o computador de verdade, ou o de mentira na
+/// demonstração. `None` onde o sistema ainda não a tem.
+fn pecas_dos_monitores(
+    demonstracao: bool,
+    pedidos: &Sender<AosMonitores>,
+    servico: &Servico,
+    proxy: &EventLoopProxy<Aviso>,
+) -> Option<Pecas> {
+    let (maquina, rede, pasta): (Box<dyn Maquina>, Box<dyn Rede>, _) = if demonstracao {
+        let maquina = Imaginaria::da_demonstracao();
+        (Box::new(maquina), Box::new(SemRede), None)
+    } else {
+        // Sem onde guardar o caminho de volta, não se troca nada.
+        let pasta = inicio::pasta_de_configuracao().ok()?;
+        let rede = RedeDeVerdade::nova(&pasta);
+        (sistema::monitores::maquina()?, Box::new(rede), Some(pasta))
+    };
+    let proxy = proxy.clone();
+    Some(Pecas {
+        maquina,
+        rede,
+        telao: Box::new(EmOutroProcesso::novo(pedidos.clone())),
+        controle: servico.pedidos(),
+        publicar: Box::new(move |situacao| {
+            let _ = proxy.send_event(Aviso::Monitores(Box::new(situacao)));
+        }),
+        pasta,
+    })
 }
 
 impl Residente {
@@ -496,6 +551,9 @@ impl Residente {
         match abrir_o_processo(numero, &self.para_a_interface, &self.proxy, vigia) {
             Ok((filho, envio)) => {
                 envio.enviar_ola(ola);
+                if let Some(situacao) = &self.situacao_dos_monitores {
+                    envio.enviar(&ParaAInterface::Monitores(situacao.clone()));
+                }
                 // A janela abre à vista, e a interface só avisa quando isso
                 // muda. Sem marcar aqui, as teclas do controle nunca a
                 // acordavam: numa tela parada os botões não respondiam.
@@ -567,13 +625,21 @@ impl Residente {
                 }
             }
             ParaOResidente::AVista(a_vista) => self.a_vista.store(a_vista, Ordering::Relaxed),
+            ParaOResidente::Monitores(pedido) => self.aos_monitores(pedido),
             ParaOResidente::Encerrar => self.sair(laco),
+        }
+    }
+
+    fn aos_monitores(&self, pedido: DaTela) {
+        if let Some(monitores) = &self.monitores {
+            monitores.pedir(pedido);
         }
     }
 
     /// O processo da interface terminou: a janela fechou, ou ele caiu.
     fn a_janela_fechou(&mut self, laco: &ActiveEventLoop) {
         self.a_vista.store(false, Ordering::Relaxed);
+        self.aos_monitores(DaTela::Olhar(false));
         if let Some(janela) = self.janela.take() {
             janela.esperar_o_fim();
         }
@@ -616,6 +682,11 @@ impl Residente {
         // A janela que ainda está aqui não fechou no prazo.
         if let Some(janela) = self.janela.take() {
             janela.derrubar();
+        }
+        // Antes do serviço: uma troca sem resposta é desfeita, e as luzes do
+        // controle voltam.
+        if let Some(mut monitores) = self.monitores.take() {
+            monitores.encerrar();
         }
         self.servico.encerrar();
         laco.exit();
@@ -665,6 +736,13 @@ impl ApplicationHandler<Aviso> for Residente {
                 if self.janela.as_ref().is_some_and(|j| j.numero == numero) {
                     self.da_interface(laco, mensagem);
                 }
+            }
+            Aviso::Monitores(situacao) => {
+                if let Some(janela) = &self.janela {
+                    let mensagem = ParaAInterface::Monitores(situacao.clone());
+                    janela.envio.enviar(&mensagem);
+                }
+                self.situacao_dos_monitores = Some(situacao);
             }
             Aviso::InterfaceSaiu(numero) => {
                 if self.janela.as_ref().is_some_and(|j| j.numero == numero) {

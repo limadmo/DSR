@@ -9,11 +9,12 @@
 //!
 //! - o som do PC no alto-falante do controle;
 //! - o medidor de voz do microfone do controle;
-//! - o controle virtual para os jogos.
+//! - o controle virtual para os jogos;
+//! - trocar os monitores, o HDR e a saída de som pelo controle.
 
 use eframe::wgpu::Backends;
 
-pub use super::linux_e_macos::{controle_virtual, som_do_pc};
+pub use super::linux_e_macos::{controle_virtual, monitores, som_do_pc};
 
 /// APIs de vídeo que bastam neste sistema: o padrão do eframe.
 ///
@@ -26,6 +27,9 @@ pub const TEM_SOM_DO_PC: bool = false;
 
 /// O medidor de voz ainda não existe neste sistema (issue 7).
 pub const TEM_MEDIDOR_DE_VOZ: bool = false;
+
+/// Trocar os monitores pelo controle ainda não existe neste sistema.
+pub const TEM_MONITORES: bool = false;
 
 /// O laço de eventos do residente, que não tem janela, não precisa de nada
 /// de especial neste sistema: o ícone da bandeja roda numa thread própria.
