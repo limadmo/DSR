@@ -58,6 +58,9 @@ pub const ID_FABRICANTE: u16 = 0x054C;
 pub const ID_PRODUTO_DUALSENSE: u16 = 0x0CE6;
 /// Identificador de produto do DualSense Edge.
 pub const ID_PRODUTO_DUALSENSE_EDGE: u16 = 0x0DF2;
+/// Número de série do DualSense virtual do DSR. É por ele que a procura do
+/// controle reconhece o virtual e o deixa de fora.
+pub const NUMERO_DE_SERIE_DO_VIRTUAL: &str = "PS5R0001";
 
 /// Por onde o controle está ligado. Muda o formato dos relatórios.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

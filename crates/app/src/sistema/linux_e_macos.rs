@@ -276,6 +276,11 @@ pub mod controle_virtual {
         pub fn situacao(&mut self) -> Situacao {
             match self.0 {}
         }
+
+        /// Nunca chega aqui.
+        pub fn caiu(&self) -> bool {
+            match self.0 {}
+        }
     }
 }
 

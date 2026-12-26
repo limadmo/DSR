@@ -189,7 +189,7 @@ const DESCRITORES: Descritores = Descritores {
     textos: &[
         "Sony Interactive Entertainment",
         "Wireless Controller",
-        "PS5R0001",
+        ds_nucleo::NUMERO_DE_SERIE_DO_VIRTUAL,
     ],
     relatorios_hid: &[(INTERFACE_HID, &RELATORIO_HID)],
 };

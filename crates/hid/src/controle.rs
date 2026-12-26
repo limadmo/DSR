@@ -25,7 +25,10 @@ use ds_nucleo::microfone::{self, BYTES_DO_PACOTE};
 use ds_nucleo::saida::{self, Saida};
 use ds_nucleo::som::{self, Destino};
 use ds_nucleo::versao::{self, Versao};
-use ds_nucleo::{ID_FABRICANTE, ID_PRODUTO_DUALSENSE, ID_PRODUTO_DUALSENSE_EDGE, Transporte};
+use ds_nucleo::{
+    ID_FABRICANTE, ID_PRODUTO_DUALSENSE, ID_PRODUTO_DUALSENSE_EDGE, NUMERO_DE_SERIE_DO_VIRTUAL,
+    Transporte,
+};
 use hidapi::{BusType, DeviceInfo, HidApi, HidDevice};
 
 /// Página de uso "Generic Desktop".
@@ -159,6 +162,15 @@ fn eh_dualsense(d: &Descricao) -> bool {
         )
 }
 
+/// É o DualSense de cabo virtual que o próprio DSR mostra aos jogos.
+///
+/// Ele continua no sistema quando o controle real cai do Bluetooth. Sem
+/// deixá-lo de fora, a procura abria o virtual no lugar do real: a tela seguia
+/// dizendo que havia controle, e o real, ao voltar, não era mais procurado.
+fn eh_o_virtual(d: &Descricao) -> bool {
+    d.numero_de_serie.as_deref() == Some(NUMERO_DE_SERIE_DO_VIRTUAL)
+}
+
 /// A entrada é a coleção de gamepad, ou o sistema não informa o uso (página
 /// e uso zerados), caso em que ela é aceita.
 fn uso_aceito(d: &Descricao) -> bool {
@@ -170,12 +182,13 @@ fn uso_aceito(d: &Descricao) -> bool {
 /// utilizável, uma por caminho, com o USB antes do Bluetooth. Dentro de cada
 /// transporte, fica a ordem do sistema.
 ///
-/// Ficam de fora as entradas com barramento desconhecido: sem ele não se
-/// sabe o formato dos relatórios antes de ler um.
+/// Ficam de fora o controle virtual do próprio DSR ([`eh_o_virtual`]) e as
+/// entradas com barramento desconhecido: sem ele não se sabe o formato dos
+/// relatórios antes de ler um.
 fn selecionar(descricoes: Vec<Descricao>) -> Vec<Encontrado> {
     let mut encontrados: Vec<Encontrado> = Vec::new();
     for d in descricoes {
-        if !eh_dualsense(&d) || !uso_aceito(&d) {
+        if !eh_dualsense(&d) || !uso_aceito(&d) || eh_o_virtual(&d) {
             continue;
         }
         let Some(transporte) = d.transporte else {
@@ -689,6 +702,43 @@ mod testes {
             ),
         ]);
         assert_eq!(caminhos(&lista), ["sem uso"]);
+    }
+
+    /// O que o Windows lista em cada momento, com o controle virtual ligado:
+    /// o real liga, desliga e volta, três vezes.
+    #[test]
+    fn ligar_desligar_e_religar_nunca_escolhe_o_controle_virtual() {
+        let bluetooth = Some(Transporte::Bluetooth);
+        let real = || descricao(ID_PRODUTO_DUALSENSE, bluetooth, GAMEPAD, "real");
+        let o_virtual = || Descricao {
+            numero_de_serie: Some(NUMERO_DE_SERIE_DO_VIRTUAL.to_owned()),
+            ..descricao(
+                ID_PRODUTO_DUALSENSE,
+                Some(Transporte::Usb),
+                GAMEPAD,
+                "virtual",
+            )
+        };
+        // O DSR aberto com o controle desligado, e o controle ligado depois.
+        assert!(selecionar(Vec::new()).is_empty());
+        assert_eq!(caminhos(&selecionar(vec![real()])), ["real"]);
+        for _ in 0..3 {
+            // Ligado: o virtual, que é USB, não passa na frente do real.
+            assert_eq!(caminhos(&selecionar(vec![o_virtual(), real()])), ["real"]);
+            // Desligado: só o virtual sobra, e isso é não ter controle.
+            assert!(selecionar(vec![o_virtual()]).is_empty());
+        }
+    }
+
+    #[test]
+    fn o_dualsense_de_verdade_no_cabo_continua_valendo() {
+        for serie in [None, Some("0123456789AB".to_owned())] {
+            let no_cabo = Descricao {
+                numero_de_serie: serie,
+                ..descricao(ID_PRODUTO_DUALSENSE, Some(Transporte::Usb), GAMEPAD, "cabo")
+            };
+            assert_eq!(caminhos(&selecionar(vec![no_cabo])), ["cabo"]);
+        }
     }
 
     #[test]
