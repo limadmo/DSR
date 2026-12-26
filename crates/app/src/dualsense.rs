@@ -615,29 +615,31 @@ fn gatilhos(k: &Pincel<'_>, cena: &Cena<'_>) {
         k.pintor.rect_filled(caixa, raio, k.p.tecla);
         k.pintor
             .rect_stroke(caixa, raio, Stroke::new(1.0, k.p.borda), StrokeKind::Inside);
-        if fracao > 0.01 {
-            // A barra cheia, cortada na largura do curso: sólida do começo
-            // ao fim. Um retângulo arredondado mais estreito que os cantos
-            // virava uma bolha no aperto leve.
-            let corte = Rect::from_min_max(
-                caixa.min,
-                pos2(lerp(caixa.left()..=caixa.right(), fracao), caixa.bottom()),
+        // O fim da parte colorida. Quase solto conta como solto.
+        let limite = if fracao > 0.01 {
+            lerp(caixa.left()..=caixa.right(), fracao)
+        } else {
+            caixa.left()
+        };
+        let (colorida, livre) = k.pintor.clip_rect().split_left_right_at_x(limite);
+        // A barra cheia, cortada na largura do curso: sólida do começo ao
+        // fim. Um retângulo arredondado mais estreito que os cantos virava uma
+        // bolha no aperto leve.
+        k.pintor
+            .with_clip_rect(colorida)
+            .rect_filled(caixa, raio, k.p.destaque);
+        // O texto é pintado duas vezes, cada uma cortada na sua parte: a letra
+        // que cai no limite troca de cor junto com o fundo, e o texto se lê em
+        // qualquer curso.
+        for (parte, cor) in [(colorida, k.p.sobre_destaque), (livre, k.p.texto)] {
+            k.pintor.with_clip_rect(parte).text(
+                caixa.center(),
+                Align2::CENTER_CENTER,
+                format!("{nome}  {}%", u32::from(curso) * 100 / 255),
+                FontId::proportional(k.m.d(13.0).max(9.0)),
+                cor,
             );
-            k.pintor
-                .with_clip_rect(corte.intersect(k.pintor.clip_rect()))
-                .rect_filled(caixa, raio, k.p.destaque);
         }
-        k.pintor.text(
-            caixa.center(),
-            Align2::CENTER_CENTER,
-            format!("{nome}  {}%", u32::from(curso) * 100 / 255),
-            FontId::proportional(k.m.d(13.0).max(9.0)),
-            if fracao > 0.5 {
-                k.p.sobre_destaque
-            } else {
-                k.p.texto
-            },
-        );
     }
 }
 
@@ -1126,6 +1128,26 @@ fn centro(k: &Pincel<'_>, ps: bool, mudo: bool, led_do_mudo: bool, xbox: bool) {
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    /// Contraste entre duas cores opacas, de 1 a 21, pela conta da WCAG.
+    fn contraste(a: Color32, b: Color32) -> f32 {
+        let luz = |cor: Color32| {
+            let c = eframe::egui::Rgba::from(cor);
+            0.2126 * c.r() + 0.7152 * c.g() + 0.0722 * c.b() + 0.05
+        };
+        luz(a).max(luz(b)) / luz(a).min(luz(b))
+    }
+
+    #[test]
+    fn o_texto_fora_da_parte_colorida_se_le_em_todos_os_temas() {
+        for tema in tema::Tema::TODOS {
+            for escuro in [false, true] {
+                let p = tema.paleta(escuro);
+                let c = contraste(p.texto, p.tecla);
+                assert!(c >= 4.5, "{tema:?}: {c}");
+            }
+        }
+    }
 
     #[test]
     fn um_quadrado_vira_dois_triangulos() {
