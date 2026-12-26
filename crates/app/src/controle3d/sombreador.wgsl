@@ -423,6 +423,8 @@ fn fs_pecas(s: Saida) -> @location(0) vec4<f32> {
 struct SaidaDaSombra {
     @builtin(position) clip: vec4<f32>,
     @location(0) xz: vec2<f32>,
+    // A mesma posição na tela, para saber quanto falta até a borda do desenho.
+    @location(1) tela: vec4<f32>,
 };
 
 @vertex
@@ -436,6 +438,7 @@ fn vs_sombra(@builtin(vertex_index) i: u32) -> SaidaDaSombra {
     var s: SaidaDaSombra;
     s.clip = quadro.vista_proj * vec4<f32>(xz.x, quadro.extra.y, xz.y, 1.0);
     s.xz = xz;
+    s.tela = s.clip;
     return s;
 }
 
@@ -444,5 +447,9 @@ fn fs_sombra(s: SaidaDaSombra) -> @location(0) vec4<f32> {
     let uv = (s.xz - quadro.campo.xy) * quadro.campo.zw;
     let d = textureSample(t_campo, s_campo, uv).r;
     let alfa = 0.34 * (1.0 - smoothstep(-14.0, 18.0, d)) + 0.18 * (1.0 - smoothstep(-6.0, 4.0, d));
-    return vec4<f32>(0.0, 0.0, 0.0, alfa);
+    // A sombra some antes da borda do desenho. Sem isso, terminava numa linha
+    // reta embaixo do controle.
+    let borda = abs(s.tela.xy / s.tela.w);
+    let some = (1.0 - smoothstep(0.86, 1.0, borda.x)) * (1.0 - smoothstep(0.78, 0.99, borda.y));
+    return vec4<f32>(0.0, 0.0, 0.0, alfa * some);
 }
