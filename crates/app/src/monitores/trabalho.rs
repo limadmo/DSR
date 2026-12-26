@@ -434,9 +434,10 @@ impl Trabalho {
             .cenas
             .cena(pergunta.cena)
             .is_some_and(|cena| cena.imagem == Imagem::Tv);
-        let chegou = match self.troca.computador().tv() {
-            Some(tv) if na_tv && !tv.nome.is_empty() => com(t.imagem_chegou_na, &[&tv.nome]),
-            _ => t.imagem_mudou.to_owned(),
+        let chegou = if na_tv {
+            t.imagem_chegou
+        } else {
+            t.imagem_mudou
         };
         self.telao.mostrar(
             &NoAviso::Pergunta(Pergunta {

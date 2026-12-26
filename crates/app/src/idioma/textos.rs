@@ -484,7 +484,7 @@ textos! {
     nada_mudou,
     soltar_cancela,
     ficar_na_cena,
-    imagem_chegou_na,
+    imagem_chegou,
     imagem_mudou,
     sem_resposta_volta_para,
     sem_resposta_volta,

@@ -170,10 +170,10 @@ impl Aplicativo {
             return;
         };
         self.cabecalho_dos_monitores(ui, &cenas, &situacao);
-        if situacao.perguntando {
+        peca_que_some(ui, situacao.perguntando, |ui| {
             ui.colored_label(tema::AMBAR, RichText::new(t.responda_na_tela).strong());
             ui.add_space(8.0);
-        }
+        });
         self.cartoes_das_cenas(ui, &cenas, &situacao);
         ui.add_space(4.0);
         nota(ui, t.monitores_gesto_ajuda);
@@ -338,12 +338,15 @@ impl Aplicativo {
         let mut novas = cenas.clone();
         let mut proximo_nome = false;
         cartao(ui, &com(titulo, &[&nome]), |ui| {
-            if computador.falta_a_tv(cena) {
-                etiqueta(ui, t.confira_a_tv, Some(tema::AMBAR));
-            } else if !atual {
-                let texto = com(t.no_cartao_troca, &[&nome]);
-                desenho::lembrete_de_tecla(ui, TeclaDeFace::Xis, &texto, false);
-            }
+            let falta = computador.falta_a_tv(cena);
+            peca_que_some(ui, falta || !atual, |ui| {
+                if falta {
+                    etiqueta(ui, t.confira_a_tv, Some(tema::AMBAR));
+                } else {
+                    let texto = com(t.no_cartao_troca, &[&nome]);
+                    desenho::lembrete_de_tecla(ui, TeclaDeFace::Xis, &texto, false);
+                }
+            });
             ui.add_space(8.0);
             let agora = situacao
                 .agora
@@ -529,6 +532,17 @@ fn fundo_do_cartao(ui: &Ui, area: Rect, resposta: &Response, atual: bool) {
         base.lerp_to_gamma(p.destaque, 0.10 * aceso),
     );
     pintor.rect_stroke(area, tema::RAIO_DO_CARTAO, borda, StrokeKind::Inside);
+}
+
+/// Uma peça que aparece e some com a troca. O egui conta as peças da tela para
+/// saber quem é quem: sem contar também a que não está, as de baixo viravam
+/// outras, e quem está com o controle perdia o foco no meio da troca.
+fn peca_que_some(ui: &mut Ui, aparece: bool, conteudo: impl FnOnce(&mut Ui)) {
+    if aparece {
+        ui.scope(conteudo);
+    } else {
+        ui.skip_ahead_auto_ids(1);
+    }
 }
 
 fn cartao_da_cena(ui: &mut Ui, largura: f32, cena: &Cena, situacao: &Situacao) -> Response {
@@ -1127,6 +1141,30 @@ mod testes {
             }
         }
 
+        fn receber(&mut self, situacao: &Situacao) {
+            self.app.receber_os_monitores(Box::new(situacao.clone()));
+            self.sossegar();
+        }
+
+        fn tecla(&mut self, key: egui::Key) {
+            let evento = |pressed| egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            };
+            self.quadro(vec![evento(true)]);
+            self.quadro(vec![evento(false)]);
+            self.sossegar();
+        }
+
+        /// Quem tem o foco, e onde está.
+        fn foco(&self) -> Option<(egui::Id, Rect)> {
+            let id = self.ctx.memory(|memoria| memoria.focused())?;
+            self.ctx.read_response(id).map(|peca| (id, peca.rect))
+        }
+
         fn clicar(&mut self, pos: egui::Pos2) {
             let botao = |pressed| egui::Event::PointerButton {
                 pos,
@@ -1252,6 +1290,46 @@ mod testes {
             })
             .collect();
         assert_eq!(trocas, [DaTela::Olhar(true), DaTela::Ir(SOFA)]);
+    }
+
+    /// Sem isto, quem está com o controle perde o lugar a cada troca.
+    #[test]
+    fn o_foco_fica_onde_estava_quando_a_cena_troca() {
+        let mut mesa = situacao();
+        mesa.cenas = padrao();
+        mesa.computador = mesa_e_tv();
+        mesa.agora = Some(MESA);
+        mesa.perguntando = false;
+        let mut perguntando = mesa.clone();
+        perguntando.agora = Some(SOFA);
+        perguntando.perguntando = true;
+        let mut sofa = perguntando.clone();
+        sofa.perguntando = false;
+
+        let (mut tela, residente) = Tela::nova(mesa.clone());
+        tela.tecla(egui::Key::ArrowRight);
+        tela.tecla(egui::Key::ArrowRight);
+        assert_eq!(tela.app.monitores.escolhida, Some(SOFA));
+        let mut perdidos = Vec::new();
+        for descidas in 0..9 {
+            if descidas > 0 {
+                tela.tecla(egui::Key::ArrowDown);
+            }
+            let antes = tela.foco().expect("o foco").0;
+            for (nome, situacao) in [
+                ("a pergunta", &perguntando),
+                ("o sofá", &sofa),
+                ("a volta", &mesa),
+            ] {
+                tela.receber(situacao);
+                if tela.foco().map(|(id, _)| id) != Some(antes) {
+                    perdidos.push((descidas, nome));
+                }
+            }
+        }
+        assert_eq!(perdidos, []);
+        drop(tela);
+        drop(residente);
     }
 
     #[test]

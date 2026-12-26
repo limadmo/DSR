@@ -478,7 +478,7 @@ pub const EN: Textos = Textos {
     nada_mudou: "Nothing changed",
     soltar_cancela: "let go to cancel",
     ficar_na_cena: "Stay on the {} scene?",
-    imagem_chegou_na: "The picture reached the TV {}.",
+    imagem_chegou: "The picture reached the TV.",
     imagem_mudou: "The picture changed.",
     sem_resposta_volta_para: "With no answer, it goes back to the {} scene.",
     sem_resposta_volta: "With no answer, it goes back to where it was.",

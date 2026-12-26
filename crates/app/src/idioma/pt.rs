@@ -479,7 +479,7 @@ pub const PT: Textos = Textos {
     nada_mudou: "Nada mudou",
     soltar_cancela: "soltar cancela",
     ficar_na_cena: "Ficar na cena {}?",
-    imagem_chegou_na: "A imagem chegou na TV {}.",
+    imagem_chegou: "A imagem chegou na TV.",
     imagem_mudou: "A imagem mudou.",
     sem_resposta_volta_para: "Sem resposta, ela volta para a cena {}.",
     sem_resposta_volta: "Sem resposta, ela volta para onde estava.",

@@ -663,6 +663,9 @@ impl Trabalho {
     /// Controle imaginário: relatórios gerados, sem HID e sem mouse.
     fn demonstrar(mut self, recebidos: &Receiver<Comando>) {
         self.mouse_permitido = false;
+        // Ele aperta um botão por vez, sozinho: responderia no lugar da pessoa
+        // se a imagem fica na TV.
+        self.avisar_o_gesto = Box::new(|_| {});
         let aparelho = Aparelho {
             nome: "DualSense",
             transporte: Transporte::Bluetooth,
@@ -1599,6 +1602,39 @@ mod testes {
         );
         trabalho.mouse_permitido = false;
         (trabalho, avisos)
+    }
+
+    /// O controle imaginário aperta ✕ e ○ sozinho, e ninguém pediu.
+    #[test]
+    fn na_demonstracao_o_controle_nao_responde_a_troca_de_monitor() {
+        let (mut trabalho, _) = trabalho();
+        let respostas = Arc::new(Mutex::new(Vec::new()));
+        let anotar = Arc::clone(&respostas);
+        trabalho.avisar_o_gesto =
+            Box::new(move |teclas| anotar.lock().expect("teclas").push(teclas));
+        // Falta pouco para a vez do ○, e a pergunta está aberta.
+        trabalho.inicio = Instant::now()
+            .checked_sub(Duration::from_millis(450))
+            .expect("relógio do computador");
+        trabalho.contagem = Some(Instant::now() + Duration::from_secs(15));
+        let estado = Arc::clone(&trabalho.estado);
+        let (comandos, recebidos) = mpsc::channel();
+        let linha = thread::spawn(move || trabalho.demonstrar(&recebidos));
+        let prazo = Instant::now() + Duration::from_secs(5);
+        let apertou = || {
+            let estado = estado.lock().expect("estado");
+            estado
+                .entrada
+                .as_ref()
+                .is_some_and(|entrada| entrada.botoes.circulo())
+        };
+        while !apertou() {
+            assert!(Instant::now() < prazo, "o ○ não veio");
+            thread::sleep(Duration::from_millis(5));
+        }
+        drop(comandos);
+        linha.join().expect("thread");
+        assert_eq!(*respostas.lock().expect("teclas"), []);
     }
 
     fn dados(avisos: &Mutex<Vec<Mudanca>>) -> Vec<Mudanca> {
