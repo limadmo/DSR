@@ -212,7 +212,7 @@ fn travar<T: ?Sized>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 #[cfg(test)]
-mod testes {
+pub(super) mod testes {
     use super::*;
     use crate::canal::VERSAO;
     use crate::guardados::Guardados;
@@ -238,7 +238,7 @@ mod testes {
 
     /// O lado do residente de uma ligação de teste: o que ele escreve a
     /// interface lê, e o que a interface escreve ele lê.
-    struct Residente {
+    pub(in crate::interface) struct Residente {
         para_a_interface: PipeWriter,
         da_interface: PipeReader,
     }
@@ -254,10 +254,19 @@ mod testes {
                 .expect("mensagem");
             ParaOResidente::de_bytes(&corpo).expect("mensagem da interface")
         }
+
+        /// Tudo o que a interface mandou, depois que ela acabou.
+        pub(in crate::interface) fn tudo(mut self) -> Vec<ParaOResidente> {
+            let mut recebidas = Vec::new();
+            while let Some(corpo) = canal::ler(&mut self.da_interface).expect("ler") {
+                recebidas.push(ParaOResidente::de_bytes(&corpo).expect("mensagem da interface"));
+            }
+            recebidas
+        }
     }
 
     /// Uma ligação já com o olá trocado.
-    fn ligados() -> (Ligacao, Ola, Residente) {
+    pub(in crate::interface) fn ligados() -> (Ligacao, Ola, Residente) {
         let (entrada, para_a_interface) = io::pipe().expect("cano");
         let (da_interface, saida) = io::pipe().expect("cano");
         let mut residente = Residente {

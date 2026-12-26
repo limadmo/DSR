@@ -1073,10 +1073,73 @@ fn linha_de_som(ui: &mut Ui, opcao: &OpcaoDeSom, escolhida: bool) -> bool {
 #[cfg(test)]
 mod testes {
     use super::*;
+    use crate::interface::ligacao::testes::{Residente, ligados};
     use crate::monitores::computador::testes::{mesa_e_tv, modo};
     use crate::monitores::mensagens::testes::situacao;
 
     const SOFA: u32 = 3;
+
+    /// A tela inteira, sem janela.
+    struct Tela {
+        ctx: egui::Context,
+        app: Aplicativo,
+        janela: eframe::Frame,
+        tempo: f64,
+    }
+
+    impl Tela {
+        fn nova(situacao: Situacao) -> (Self, Residente) {
+            let ctx = egui::Context::default();
+            let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+            let (ligacao, ola, residente) = ligados();
+            let pagina = format!("--pagina={}", t().tela_monitores);
+            let mut app = Aplicativo::novo(&cc, &[pagina], ligacao, ola);
+            app.receber_os_monitores(Box::new(situacao));
+            let mut tela = Self {
+                ctx,
+                app,
+                janela: eframe::Frame::_new_kittest(),
+                tempo: 0.0,
+            };
+            tela.sossegar();
+            (tela, residente)
+        }
+
+        fn quadro(&mut self, events: Vec<egui::Event>) {
+            self.tempo += 0.05;
+            let entrada = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1040.0, 720.0))),
+                time: Some(self.tempo),
+                events,
+                ..Default::default()
+            };
+            let ctx = self.ctx.clone();
+            let mut saida = ctx.run_ui(entrada, |ui| {
+                eframe::App::logic(&mut self.app, &ctx, &mut self.janela);
+                eframe::App::ui(&mut self.app, ui, &mut self.janela);
+            });
+            saida.textures_delta.clear();
+        }
+
+        fn sossegar(&mut self) {
+            for _ in 0..20 {
+                self.quadro(Vec::new());
+            }
+        }
+
+        fn clicar(&mut self, pos: egui::Pos2) {
+            let botao = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            self.quadro(vec![egui::Event::PointerMoved(pos)]);
+            self.quadro(vec![botao(true)]);
+            self.quadro(vec![botao(false)]);
+            self.sossegar();
+        }
+    }
 
     fn padrao() -> Cenas {
         Cenas::padrao(&mesa_e_tv().mesa_de_agora())
@@ -1163,6 +1226,32 @@ mod testes {
         situacao.agora = Some(MESA);
         let mesa = mesa_do_padrao(&cenas, &situacao);
         assert_eq!(mesa, situacao.computador.mesa_de_agora());
+    }
+
+    #[test]
+    fn com_o_mouse_o_primeiro_clique_escolhe_e_o_segundo_troca() {
+        let mut situacao = situacao();
+        situacao.cenas = padrao();
+        situacao.computador = mesa_e_tv();
+        situacao.agora = Some(MESA);
+        situacao.perguntando = false;
+        let (mut tela, residente) = Tela::nova(situacao);
+        assert_eq!(tela.app.monitores.escolhida, Some(MESA));
+        // No meio do terceiro cartão.
+        let sofa = pos2(889.0, 230.0);
+        tela.clicar(sofa);
+        assert_eq!(tela.app.monitores.escolhida, Some(SOFA));
+        tela.clicar(sofa);
+        drop(tela);
+        let trocas: Vec<DaTela> = residente
+            .tudo()
+            .into_iter()
+            .filter_map(|mensagem| match mensagem {
+                ParaOResidente::Monitores(pedido) => Some(pedido),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(trocas, [DaTela::Olhar(true), DaTela::Ir(SOFA)]);
     }
 
     #[test]
