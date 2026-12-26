@@ -252,23 +252,23 @@ impl Paleta {
         pele: None,
     };
 
-    /// Inspirada no GTA 6, à noite: o índigo, o rosa e o pôr do sol do site do
+    /// Inspirada no GTA 6, à noite: roxo e lilás fundos, com o rosa do céu do
     /// jogo, com o controle como o DualSense preto da edição do jogo.
     pub const GTA6: Self = Self {
         escura: true,
-        fundo_topo: Color32::from_rgb(0x4B, 0x2F, 0x54),
-        fundo_base: Color32::from_rgb(0x0C, 0x0D, 0x1B),
-        lateral: Color32::from_rgb(0x11, 0x12, 0x22),
-        cartao: Color32::from_rgb(0x1F, 0x1F, 0x38),
-        borda: Color32::from_rgb(0x38, 0x36, 0x5D),
-        texto: Color32::from_rgb(0xFF, 0xF6, 0xF2),
-        texto_fraco: Color32::from_rgb(0xB5, 0xA9, 0xE0),
-        destaque: Color32::from_rgb(0xF9, 0x76, 0xB0),
-        destaque_2: Color32::from_rgb(0xFF, 0x9A, 0x62),
-        sobre_destaque: Color32::from_rgb(0x25, 0x12, 0x29),
+        fundo_topo: Color32::from_rgb(0x5B, 0x3A, 0x7A),
+        fundo_base: Color32::from_rgb(0x26, 0x16, 0x3D),
+        lateral: Color32::from_rgb(0x21, 0x13, 0x3A),
+        cartao: Color32::from_rgb(0x34, 0x20, 0x4F),
+        borda: Color32::from_rgb(0x57, 0x3D, 0x79),
+        texto: Color32::from_rgb(0xFF, 0xF5, 0xFB),
+        texto_fraco: Color32::from_rgb(0xCF, 0xB9, 0xEC),
+        destaque: Color32::from_rgb(0xFF, 0x8F, 0xC9),
+        destaque_2: Color32::from_rgb(0xFF, 0xB0, 0x8C),
+        sobre_destaque: Color32::from_rgb(0x2B, 0x12, 0x36),
         corpo: Color32::from_rgb(0x29, 0x30, 0x2F),
         miolo: Color32::from_rgb(0x1D, 0x26, 0x4D),
-        tecla: Color32::from_rgb(0x2F, 0x2E, 0x52),
+        tecla: Color32::from_rgb(0x46, 0x30, 0x6A),
         pele: Some(Pele {
             miolo: [
                 (185.0, Color32::from_rgb(0x2A, 0x8F, 0xD8)),
@@ -286,23 +286,23 @@ impl Paleta {
         }),
     };
 
-    /// Inspirada no GTA 6, ao amanhecer: céu em tons pastel, areia branca e o
+    /// Inspirada no GTA 6, ao amanhecer: céu lilás, rosa no horizonte e o
     /// controle como o DualSense branco da edição do jogo.
     pub const GTA6_CLARO: Self = Self {
         escura: false,
-        fundo_topo: Color32::from_rgb(0xFF, 0xD9, 0xE6),
-        fundo_base: Color32::from_rgb(0xFF, 0xEF, 0xDD),
-        lateral: Color32::from_rgb(0xFF, 0xF9, 0xF8),
+        fundo_topo: Color32::from_rgb(0xDC, 0xC8, 0xF7),
+        fundo_base: Color32::from_rgb(0xFF, 0xD9, 0xE8),
+        lateral: Color32::from_rgb(0xFB, 0xF5, 0xFF),
         cartao: Color32::from_rgb(0xFF, 0xFF, 0xFF),
-        borda: Color32::from_rgb(0xF1, 0xD5, 0xE1),
-        texto: Color32::from_rgb(0x2A, 0x1B, 0x3D),
-        texto_fraco: Color32::from_rgb(0x6A, 0x5A, 0x85),
-        destaque: Color32::from_rgb(0xCF, 0x2A, 0x78),
-        destaque_2: Color32::from_rgb(0xFF, 0x9A, 0x62),
+        borda: Color32::from_rgb(0xE4, 0xD0, 0xF1),
+        texto: Color32::from_rgb(0x2E, 0x1A, 0x47),
+        texto_fraco: Color32::from_rgb(0x5F, 0x4A, 0x7E),
+        destaque: Color32::from_rgb(0xB8, 0x2E, 0x8E),
+        destaque_2: Color32::from_rgb(0xFF, 0xB4, 0x8F),
         sobre_destaque: Color32::from_rgb(0xFF, 0xFF, 0xFF),
         corpo: Color32::from_rgb(0xEE, 0xF0, 0xF5),
         miolo: Color32::from_rgb(0x24, 0x42, 0x9A),
-        tecla: Color32::from_rgb(0xF8, 0xE6, 0xEE),
+        tecla: Color32::from_rgb(0xF0, 0xE4, 0xFA),
         pele: Some(Pele {
             miolo: [
                 (185.0, Color32::from_rgb(0x2A, 0x8F, 0xD8)),

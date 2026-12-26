@@ -196,7 +196,14 @@ fn fs_corpo(s: Saida) -> @location(0) vec4<f32> {
     let para_a_frente =
         textureSample(t_campo, s_campo, uv + dz).g - textureSample(t_campo, s_campo, uv - dz).g;
     let parede = (1.0 - smoothstep(0.15, 0.3, para_fora)) * smoothstep(0.0, 0.15, para_a_frente);
-    casca = mix(casca, quadro.touchpad.rgb, max(vao, parede) * quadro.touchpad.w);
+    // A testa atrás do touchpad, onde ele se afasta reto para trás.
+    let ao_lado =
+        abs(textureSample(t_campo, s_campo, uv + dx).b - textureSample(t_campo, s_campo, uv - dx).b);
+    let para_tras =
+        textureSample(t_campo, s_campo, uv - dz).b - textureSample(t_campo, s_campo, uv + dz).b;
+    let testa = (1.0 - smoothstep(0.15, 0.3, ao_lado)) * smoothstep(0.0, 0.15, para_tras);
+    let centro = max(max(vao, parede), testa);
+    casca = mix(casca, quadro.touchpad.rgb, centro * quadro.touchpad.w);
     var base = mix(casca, fundo, escuro);
     base = mix(base, quadro.touchpad.rgb, no_touchpad);
     var aspereza = mix(0.5, 0.66, escuro);
