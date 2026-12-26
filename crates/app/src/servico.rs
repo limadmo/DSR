@@ -43,6 +43,13 @@ const INTERVALO_DA_PROCURA: Duration = Duration::from_secs(1);
 /// Pausa depois que o controle some, antes de procurar de novo: evita abrir
 /// e fechar sem parar um controle que abre mas não aceita escrita.
 const PAUSA_DEPOIS_DA_QUEDA: Duration = Duration::from_millis(300);
+/// Sem relatório nenhum por este tempo, o controle conta como desligado. Um
+/// DualSense ligado manda centenas por segundo, mesmo parado. A leitura
+/// costuma falhar na hora da queda; isto cobre o sistema que não avisa, como
+/// na volta da suspensão.
+const SILENCIO_QUE_E_QUEDA: Duration = Duration::from_secs(3);
+/// Espera antes de ligar de novo um controle virtual que o sistema soltou.
+const PAUSA_PARA_RELIGAR_O_VIRTUAL: Duration = Duration::from_secs(5);
 /// Quanto cada leitura espera por um relatório.
 const ESPERA_DA_LEITURA_MS: i32 = 4;
 /// Intervalo entre relatórios do controle imaginário (250 por segundo).
@@ -494,6 +501,11 @@ struct Trabalho {
     controle_virtual: Option<Virtual>,
     /// O controle virtual que falhou: não tenta de novo até o ajuste mudar.
     falha_do_virtual: Option<ParaJogos>,
+    /// Quando o controle virtual pode ser ligado, depois de o sistema soltar o
+    /// anterior.
+    proxima_ligacao_do_virtual: Instant,
+    /// Quando chegou o último relatório do controle.
+    ultimo_relatorio: Instant,
     /// Última vibração que um jogo pediu ao Xbox virtual.
     vibracao_do_jogo: (u8, u8),
 }
@@ -539,6 +551,8 @@ impl Trabalho {
             ultima_voz: None,
             controle_virtual: None,
             falha_do_virtual: None,
+            proxima_ligacao_do_virtual: agora,
+            ultimo_relatorio: agora,
             vibracao_do_jogo: (0, 0),
         }
     }
@@ -689,6 +703,10 @@ impl Trabalho {
         self.relatorios_na_janela = 0;
         // Controle novo: começa lendo cada relatório na hora.
         self.ultimo_uso = agora;
+        self.ultimo_relatorio = agora;
+        // E o controle virtual que falhou com a conexão anterior (o controle
+        // caiu enquanto ele ligava, por exemplo) ganha outra chance.
+        self.falha_do_virtual = None;
         loop {
             // Com o controle parado, o serviço dorme um pouco em vez de
             // acordar a cada relatório. Um pedido da interface acorda na hora.
@@ -732,7 +750,7 @@ impl Trabalho {
             };
             for _ in 0..leituras {
                 match self.ler(&mut controle, espera_ms) {
-                    Ok(true) => {}
+                    Ok(true) => self.ultimo_relatorio = Instant::now(),
                     Ok(false) => break,
                     Err(e) => {
                         self.soltar_mouse();
@@ -740,6 +758,10 @@ impl Trabalho {
                         return Seguir::Continuar;
                     }
                 }
+            }
+            if silencio_e_queda(self.ultimo_relatorio, Instant::now()) {
+                self.soltar_mouse();
+                return Seguir::Continuar;
             }
             self.contar_taxa();
             self.avisar_o_pendente();
@@ -879,7 +901,18 @@ impl Trabalho {
             self.publicar_o_virtual(SituacaoDoVirtual::Desligado);
             return;
         }
-        if self.controle_virtual.is_none() && self.falha_do_virtual != Some(pedido) {
+        if self.controle_virtual.as_ref().is_some_and(Virtual::caiu) {
+            // O sistema soltou o virtual (na suspensão, por exemplo): liga
+            // outro daqui a pouco.
+            self.controle_virtual = None;
+            self.vibracao_do_jogo = (0, 0);
+            self.proxima_ligacao_do_virtual = Instant::now() + PAUSA_PARA_RELIGAR_O_VIRTUAL;
+            self.publicar_o_virtual(SituacaoDoVirtual::Ligando);
+        }
+        if self.controle_virtual.is_none()
+            && self.falha_do_virtual != Some(pedido)
+            && Instant::now() >= self.proxima_ligacao_do_virtual
+        {
             if controle.transporte() != Transporte::Bluetooth {
                 self.falhar_o_virtual(pedido, t().virtual_so_bluetooth);
                 return;
@@ -1338,6 +1371,11 @@ impl Trabalho {
     }
 }
 
+/// O controle está calado há tempo demais para ainda estar ligado?
+fn silencio_e_queda(ultimo_relatorio: Instant, agora: Instant) -> bool {
+    agora.saturating_duration_since(ultimo_relatorio) >= SILENCIO_QUE_E_QUEDA
+}
+
 #[cfg(test)]
 mod testes {
     use super::*;
@@ -1422,6 +1460,34 @@ mod testes {
         trabalho.ultimo_uso = Instant::now()
             .checked_sub(CONTROLE_EM_USO)
             .expect("relógio do computador");
+    }
+
+    #[test]
+    fn o_silencio_vira_queda_e_a_tela_volta_a_procurar() {
+        let agora = Instant::now();
+        assert!(!silencio_e_queda(agora, agora));
+        assert!(!silencio_e_queda(
+            agora,
+            agora + Duration::from_millis(2_999)
+        ));
+        assert!(silencio_e_queda(agora, agora + SILENCIO_QUE_E_QUEDA));
+
+        let (mut trabalho, avisos) = trabalho();
+        for _ in 0..3 {
+            trabalho.publicar(|estado| {
+                estado.conexao = Conexao::Conectado(Aparelho {
+                    nome: "DualSense",
+                    transporte: Transporte::Bluetooth,
+                    firmware: None,
+                    calibrado: true,
+                    imaginario: false,
+                });
+            });
+            avisos.lock().expect("avisos").clear();
+            trabalho.publicar_a_procura();
+            assert_eq!(travar(&trabalho.estado).conexao, Conexao::Procurando);
+            assert_eq!(dados(&avisos), [Mudanca::Situacao]);
+        }
     }
 
     #[test]

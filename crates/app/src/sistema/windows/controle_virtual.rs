@@ -19,7 +19,9 @@ use std::time::{Duration, Instant};
 use ds_hid::Controle;
 use ds_nucleo::Transporte;
 use ds_usbip::PORTA_PADRAO;
+use ds_usbip::operacao::Aparelho;
 use ds_usbip::servidor::{self, AparelhoVirtual};
+use ds_usbip::urb::{Envio, Resposta};
 use ds_virtual::dualsense::{self, DualSense, Espelho};
 use ds_virtual::xbox360::{self, Xbox360};
 
@@ -43,6 +45,8 @@ pub struct Virtual {
     escondidos: Arc<Mutex<Escondidos>>,
     resultado: Receiver<Result<(), String>>,
     situacao: Situacao,
+    /// O Windows usou o controle virtual e depois o soltou.
+    caiu: Arc<AtomicBool>,
 }
 
 fn caminho_do_programa(partes: &[&str]) -> Option<PathBuf> {
@@ -256,16 +260,58 @@ pub fn espelho_do_controle(controle: &Controle) -> Espelho {
     espelho
 }
 
+/// Um aparelho virtual que conta quando o sistema o solta depois de usar.
+/// Conexão que só pede a lista não conta.
+struct Vigiado<A> {
+    aparelho: A,
+    em_uso: bool,
+    caiu: Arc<AtomicBool>,
+}
+
+impl<A> Vigiado<A> {
+    fn novo(aparelho: A, caiu: Arc<AtomicBool>) -> Self {
+        Self {
+            aparelho,
+            em_uso: false,
+            caiu,
+        }
+    }
+}
+
+impl<A: AparelhoVirtual> AparelhoVirtual for Vigiado<A> {
+    fn aparelho(&self) -> Aparelho {
+        self.aparelho.aparelho()
+    }
+
+    fn envio(&mut self, envio: &Envio) -> Option<Resposta> {
+        self.em_uso = true;
+        self.aparelho.envio(envio)
+    }
+
+    fn pendente(&mut self, envio: &Envio) -> Option<Resposta> {
+        self.aparelho.pendente(envio)
+    }
+
+    fn desconectado(&mut self) {
+        self.aparelho.desconectado();
+        if std::mem::take(&mut self.em_uso) {
+            self.caiu.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
 /// Serve o aparelho em 127.0.0.1 até `parar`.
 fn servir<A: AparelhoVirtual + Send + 'static>(
-    mut aparelho: A,
+    aparelho: A,
     parar: Arc<AtomicBool>,
+    caiu: Arc<AtomicBool>,
 ) -> Result<(), String> {
     let escuta = TcpListener::bind((Ipv4Addr::LOCALHOST, PORTA_PADRAO))
         .map_err(|e| com(t().erro_porta_ocupada, &[&PORTA_PADRAO, &e]))?;
     thread::Builder::new()
         .name("dsr usb/ip".to_owned())
         .spawn(move || {
+            let mut aparelho = Vigiado::novo(aparelho, caiu);
             let continuar = || !parar.load(Ordering::Relaxed);
             let _ = servidor::servir(&escuta, &mut aparelho, continuar);
         })
@@ -284,16 +330,17 @@ impl Virtual {
     pub fn ligar(tipo: ParaJogos, espelho: Espelho) -> Result<Self, String> {
         ferramentas_instaladas()?;
         let parar = Arc::new(AtomicBool::new(false));
+        let caiu = Arc::new(AtomicBool::new(false));
         let (painel, busid) = match tipo {
             ParaJogos::Nenhum => return Err(t().erro_nenhum_controle.to_owned()),
             ParaJogos::Xbox360 => {
                 let (aparelho, painel) = Xbox360::novo();
-                servir(aparelho, Arc::clone(&parar))?;
+                servir(aparelho, Arc::clone(&parar), Arc::clone(&caiu))?;
                 (Painel::Xbox(painel), xbox360::BUSID)
             }
             ParaJogos::DualSense => {
                 let (aparelho, painel) = DualSense::novo(espelho);
-                servir(aparelho, Arc::clone(&parar))?;
+                servir(aparelho, Arc::clone(&parar), Arc::clone(&caiu))?;
                 (Painel::DualSense(painel), dualsense::BUSID)
             }
         };
@@ -317,7 +364,14 @@ impl Virtual {
             escondidos,
             resultado,
             situacao: Situacao::Ligando,
+            caiu,
         })
+    }
+
+    /// O Windows soltou o controle virtual sem o aplicativo pedir. Com o
+    /// `--once` ele não volta sozinho: é preciso ligar outro.
+    pub fn caiu(&self) -> bool {
+        self.caiu.load(Ordering::Relaxed)
     }
 
     /// Que controle é.
@@ -382,5 +436,24 @@ impl Drop for Virtual {
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
         mostrar(&escondidos);
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn so_cai_o_aparelho_que_o_sistema_chegou_a_usar() {
+        let caiu = Arc::new(AtomicBool::new(false));
+        let (aparelho, _painel) = Xbox360::novo();
+        let mut vigiado = Vigiado::novo(aparelho, Arc::clone(&caiu));
+        // Uma conexão que só pediu a lista.
+        vigiado.desconectado();
+        assert!(!caiu.load(Ordering::Relaxed));
+        // Uma que usou o aparelho e acabou.
+        vigiado.em_uso = true;
+        vigiado.desconectado();
+        assert!(caiu.load(Ordering::Relaxed));
     }
 }
