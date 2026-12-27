@@ -58,11 +58,13 @@ const PERIODO: Duration = Duration::from_nanos(NANOSSEGUNDOS_POR_QUADRO);
 /// atrasa alguns milissegundos.
 pub(crate) const QUADROS_ADIANTADOS: u32 = 2;
 /// Atraso a partir do qual o que ficou para trás é abandonado, em quadros.
-const ATRASO_MAXIMO_EM_QUADROS: u32 = 8;
+/// Cobre as pausas do Bluetooth, que passam de 100 ms com um jogo aberto.
+const ATRASO_MAXIMO_EM_QUADROS: u32 = 16;
 /// Quadros que ficam na fila como margem: a captura entrega em blocos.
 const QUADROS_DE_MARGEM: f64 = 2.0;
-/// Quadros a partir dos quais a fila é cortada de volta à margem.
-const QUADROS_NO_MAXIMO: f64 = 8.0;
+/// Quadros a partir dos quais a fila é cortada de volta à margem: a margem
+/// mais o atraso que o ritmo ainda recupera.
+const QUADROS_NO_MAXIMO: f64 = QUADROS_DE_MARGEM + ATRASO_MAXIMO_EM_QUADROS as f64;
 /// Abaixo deste valor (de 0 a 1) a amostra conta como silêncio: -66 dB.
 pub(crate) const LIMIAR_DE_SILENCIO: f32 = 0.0005;
 /// Quadros seguidos de silêncio até o envio parar: uns 2 segundos.

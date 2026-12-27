@@ -32,6 +32,7 @@ use crate::controle_virtual::{
     Painel as PainelVirtual, ParaJogos, Situacao as SituacaoDoVirtual, Virtual, espelho_do_controle,
 };
 use crate::demonstracao;
+use crate::envio_de_som::{Envio, EnvioDeSom};
 use crate::idioma::{com, t};
 use crate::luz::{EfeitoDeLuz, Luz};
 use crate::ponteiro::Ponteiro;
@@ -86,8 +87,10 @@ const VOLUME_DO_ALTO_FALANTE_NO_SOM: u8 = 100;
 const PRE_GANHO_NO_SOM: u8 = 2;
 /// Espera antes de tentar abrir o som de novo depois de uma falha.
 const PAUSA_DEPOIS_DA_FALHA_DO_SOM: Duration = Duration::from_secs(5);
-/// Quadros de som mandados por volta do laço, no máximo.
+/// Quadros de som entregues ao envio por volta do laço, no máximo.
 const QUADROS_DE_SOM_POR_VOLTA: usize = 4;
+/// Ao sair, quanto se espera os últimos quadros de som chegarem ao controle.
+const ESPERA_DOS_ULTIMOS_QUADROS: Duration = Duration::from_millis(200);
 /// Quadros sem o bit do microfone mandados ao desligar o medidor.
 const QUADROS_PARA_DESLIGAR_O_MICROFONE: u32 = 6;
 /// Quanto o medidor de voz cai a cada pacote de 10 ms sem voz mais alta.
@@ -446,6 +449,12 @@ enum Seguir {
     Parar,
 }
 
+/// O som indo ao controle: quem prepara os quadros e quem os manda.
+struct Som {
+    transmissao: Transmissao,
+    envio: EnvioDeSom,
+}
+
 /// Estado interno da thread do serviço.
 struct Trabalho {
     estado: Arc<Mutex<Estado>>,
@@ -486,7 +495,7 @@ struct Trabalho {
     mudo_apertado: bool,
     /// O som indo para o controle: o do PC, enquanto a chave está ligada, e o
     /// do jogo, enquanto ele usa a placa de som do controle virtual.
-    som: Option<Transmissao>,
+    som: Option<Som>,
     /// O som do jogo entre o controle virtual e a transmissão. Fica guardado
     /// para não pedir memória a cada volta.
     som_do_jogo: Vec<[i16; CANAIS_DO_JOGO]>,
@@ -1014,8 +1023,9 @@ impl Trabalho {
     }
 
     /// Mantém o fluxo de som ao controle: abre quando o som do PC, o som de um
-    /// jogo ou o medidor de voz pede, manda os quadros que já estão na hora e
-    /// fecha quando ninguém mais pede.
+    /// jogo ou o medidor de voz pede, entrega os quadros que já estão na hora e
+    /// fecha quando ninguém mais pede. Quem escreve no controle é outra thread
+    /// ([`crate::envio_de_som`]).
     fn cuidar_do_som(&mut self, controle: &mut Controle) {
         let pedido = self.desejado.som_do_pc;
         let microfone = self.desejado.medidor_de_voz;
@@ -1031,7 +1041,7 @@ impl Trabalho {
         if self
             .som
             .as_ref()
-            .is_some_and(|som| som.captando() != pedido.ligado)
+            .is_some_and(|som| som.transmissao.captando() != pedido.ligado)
         {
             self.som = None;
         }
@@ -1052,29 +1062,28 @@ impl Trabalho {
             if let Some(jogo) = &jogo {
                 self.som_do_jogo.clear();
                 jogo.tirar_som(&mut self.som_do_jogo);
-                som.por_do_jogo(&self.som_do_jogo, ganho_do_jogo(jogo.volume_do_som()));
+                som.transmissao
+                    .por_do_jogo(&self.som_do_jogo, ganho_do_jogo(jogo.volume_do_som()));
             } else {
-                som.sem_jogo();
+                som.transmissao.sem_jogo();
             }
         }
         for _ in 0..QUADROS_DE_SOM_POR_VOLTA {
             let Some(som) = self.som.as_mut() else {
                 break;
             };
-            let enviado = match som.proximo_quadro(Instant::now(), pedido.volume, continuo) {
-                Ok(Some(q)) => controle
-                    .enviar_som(
-                        q.contador,
-                        &q.haptica,
-                        Destino::AltoFalante,
-                        &q.som,
-                        microfone,
-                    )
-                    .map_err(|e| Parada::Falha(e.to_string())),
+            let quadro = som
+                .transmissao
+                .proximo_quadro(Instant::now(), pedido.volume, continuo);
+            let entregue = match quadro {
+                Ok(Some(quadro)) => som
+                    .envio
+                    .mandar(Envio { quadro, microfone })
+                    .map_err(Parada::Falha),
                 Ok(None) => break,
                 Err(parada) => Err(parada),
             };
-            match enviado {
+            match entregue {
                 Ok(()) => {
                     if !microfone {
                         self.quadros_para_desligar_o_microfone =
@@ -1091,7 +1100,7 @@ impl Trabalho {
         }
         let situacao = match &self.som {
             _ if !pedido.ligado => SituacaoDoSom::Desligado,
-            Some(som) if som.tocando() => SituacaoDoSom::Tocando,
+            Some(som) if som.transmissao.tocando() => SituacaoDoSom::Tocando,
             _ => SituacaoDoSom::Silencio,
         };
         self.publicar_o_som(situacao);
@@ -1151,18 +1160,26 @@ impl Trabalho {
 
     /// Abre o fluxo e liga o alto-falante do controle, do jeito conferido na
     /// issue 29: caminho do alto-falante, volume e pré-ganho.
-    fn abrir_o_som(
-        controle: &mut Controle,
-        agora: Instant,
-        captar: bool,
-    ) -> Result<Transmissao, String> {
-        let som = Transmissao::abrir(agora, captar)?;
+    fn abrir_o_som(controle: &mut Controle, agora: Instant, captar: bool) -> Result<Som, String> {
+        let transmissao = Transmissao::abrir(agora, captar)?;
         let saida = Saida::nova()
             .com_saida_de_audio(SaidaDeAudio::AltoFalante)
             .com_volume_do_alto_falante(VOLUME_DO_ALTO_FALANTE_NO_SOM)
             .com_pre_ganho_do_alto_falante(PRE_GANHO_NO_SOM);
         controle.enviar(&saida).map_err(|e| e.to_string())?;
-        Ok(som)
+        let canal = controle.canal_de_som().map_err(|e| e.to_string())?;
+        let envio = EnvioDeSom::comecar(move |Envio { quadro, microfone }| {
+            canal
+                .enviar(
+                    quadro.contador,
+                    &quadro.haptica,
+                    Destino::AltoFalante,
+                    &quadro.som,
+                    *microfone,
+                )
+                .map_err(|e| e.to_string())
+        })?;
+        Ok(Som { transmissao, envio })
     }
 
     /// Fecha o som, mostra o motivo e marca a próxima tentativa.
@@ -1231,17 +1248,15 @@ impl Trabalho {
                 && let Some(som) = self.som.as_mut()
             {
                 for _ in 0..QUADROS_PARA_DESLIGAR_O_MICROFONE {
-                    if let Ok(q) = som.silencio() {
-                        let _ = controle.enviar_som(
-                            q.contador,
-                            &q.haptica,
-                            Destino::AltoFalante,
-                            &q.som,
-                            false,
-                        );
+                    if let Ok(quadro) = som.transmissao.silencio() {
+                        let _ = som.envio.mandar(Envio {
+                            quadro,
+                            microfone: false,
+                        });
                     }
                     thread::sleep(Duration::from_nanos(NANOSSEGUNDOS_POR_QUADRO));
                 }
+                som.envio.esvaziar(ESPERA_DOS_ULTIMOS_QUADROS);
             }
             let saida = Saida::nova()
                 .com_vibracao(0, 0, self.modo_de_vibracao)
