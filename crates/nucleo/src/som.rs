@@ -46,7 +46,9 @@
 //! pausas do Bluetooth. O tamanho dessa reserva vai em cada relatório
 //! ([`RESERVA`]). Conferido de ouvido em 27/12/2026, no mesmo controle e na
 //! mesma ligação, que parava 20 ms ou mais umas dez vezes por segundo: um tom
-//! de 15 segundos saiu liso com a reserva em 255 e picotado com 64.
+//! de 15 segundos saiu liso com a reserva em 255 e picotado com 64. No ensaio
+//! com 64, os cinco bytes antes do contador foram a 64, como um jogo manda;
+//! se só o último deles já basta, não foi conferido.
 
 use crate::crc::{SEMENTE_SAIDA, crc32_com_semente};
 use crate::haptica::{BYTES_POR_QUADRO, CABECALHO_DA_HAPTICA, CONTROLE_SEM_CONTADOR, Quadro};

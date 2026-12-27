@@ -47,7 +47,7 @@ Comandos:
                           Opções só deste comando:
                           --volume N       volume pedido ao controle (padrão: 100)
                           --reserva N      reserva de som pedida ao controle, de 0 a 255
-                                           (padrão: 255); com pouca, o som picota
+                                           (padrão: 255); com pouca, o som pode picotar
                           --ambiente       no lugar do tom, um som ambiente sintetizado
   escutar [ms]            experimento, só por Bluetooth: liga o microfone do controle,
                           capta (padrão: 6000 ms), mede o nível e grava escuta.wav
