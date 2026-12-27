@@ -91,6 +91,27 @@ impl Vista {
         }
     }
 
+    /// A mesma vista na placa de vídeo de outra janela. O modelo pronto passa
+    /// adiante; a câmera recomeça, porque anda pelo relógio da janela.
+    pub fn em_outra_janela(self, cc: &eframe::CreationContext<'_>) -> Self {
+        let Some(estado) = cc
+            .wgpu_render_state
+            .as_ref()
+            .filter(|_| self.modelo.get().is_some())
+        else {
+            return Self::nova(cc);
+        };
+        estado
+            .renderer
+            .write()
+            .callback_resources
+            .insert(gpu::Recursos::novos(&estado.device, estado.target_format));
+        Self {
+            camera: Camera::default(),
+            ..self
+        }
+    }
+
     /// Desenha o controle ocupando a largura disponível.
     pub fn mostrar(&mut self, ui: &mut Ui, cena: &Cena<'_>) {
         let modelo = if self.ligada {

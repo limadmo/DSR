@@ -21,7 +21,9 @@ use crate::servico::Comando;
 use super::cenas::{Cena, Cenas, Imagem, Lado};
 use super::computador::Computador;
 use super::gesto::{Destino, Gesto, SEGURAR, Teclas};
-use super::mensagens::{Cartao, DaTela, Faixa, NoAviso, Pergunta, Recado as NoAlto, Situacao};
+use super::mensagens::{
+    Cartao, DaTela, Faixa, NaPergunta, NoAviso, Pergunta, Recado as NoAlto, Situacao,
+};
 use super::troca::{Maquina, Recado, Rede, Troca};
 use super::{arquivo, volta};
 
@@ -136,6 +138,9 @@ struct Trabalho {
     tirar_em: Option<Instant>,
     /// A contagem que o controle está mostrando.
     contagem: Option<Instant>,
+    /// O foco da pergunta está em ficar. Ele nasce em voltar: um ✕ apertado
+    /// sem querer desfaz a troca, e não a aceita (dono, 27/12/2026).
+    foco_em_ficar: bool,
     /// A próxima olhada, com a tela dos monitores à vista.
     olhar_em: Option<Instant>,
     publicada: Option<Situacao>,
@@ -182,6 +187,7 @@ impl Trabalho {
             faixa: false,
             tirar_em: None,
             contagem: None,
+            foco_em_ficar: false,
             olhar_em: None,
             publicada: None,
             tv_vista,
@@ -236,6 +242,7 @@ impl Trabalho {
                 }
             }
             Pedido::DaTela(DaTela::Olhar(olhar)) => self.olhar_em = olhar.then_some(agora),
+            Pedido::DaTela(DaTela::NaPergunta(tecla)) => self.na_pergunta(tecla, agora),
             Pedido::Encerrar => {}
         }
         self.publicar_se_mudou();
@@ -284,11 +291,16 @@ impl Trabalho {
         let antes = std::mem::replace(&mut self.teclas, teclas);
         if self.troca.pergunta().is_some() {
             // Só o aperto que começou com a pergunta na tela é resposta.
-            if teclas.xis && !antes.xis {
-                return self.responder(true, agora);
-            }
             if teclas.circulo && !antes.circulo {
-                return self.responder(false, agora);
+                return self.na_pergunta(NaPergunta::Voltar, agora);
+            }
+            if teclas.xis && !antes.xis {
+                return self.na_pergunta(NaPergunta::Escolher, agora);
+            }
+            if let Some(ficar) = teclas.para_ficar
+                && antes.para_ficar != teclas.para_ficar
+            {
+                self.na_pergunta(NaPergunta::Focar(ficar), agora);
             }
         }
         let segurava = self.gesto.segurando().map(|(destino, _)| destino);
@@ -348,6 +360,20 @@ impl Trabalho {
         }
     }
 
+    /// O que o controle ou o teclado fez com a pergunta aberta.
+    fn na_pergunta(&mut self, tecla: NaPergunta, agora: Instant) {
+        match tecla {
+            NaPergunta::Voltar => self.responder(false, agora),
+            NaPergunta::Escolher => self.responder(self.foco_em_ficar, agora),
+            NaPergunta::Focar(ficar) => {
+                if self.foco_em_ficar != ficar && self.troca.pergunta().is_some() {
+                    self.foco_em_ficar = ficar;
+                    self.mostrar_a_pergunta(false, agora);
+                }
+            }
+        }
+    }
+
     fn responder(&mut self, ficar: bool, agora: Instant) {
         if let Some(recado) = self.troca.responder(ficar, &self.cenas, agora) {
             self.contar(recado, agora);
@@ -361,6 +387,7 @@ impl Trabalho {
         self.vibrar(recado.pulsos());
         self.acertar_a_contagem();
         if matches!(recado, Recado::Perguntando(_)) {
+            self.foco_em_ficar = false;
             self.mostrar_a_pergunta(true, agora);
             return;
         }
@@ -446,6 +473,7 @@ impl Trabalho {
                 ficar: t.ficar_aqui.to_owned(),
                 voltar: t.voltar_agora.to_owned(),
                 falta_ms: em_ms(pergunta.ate, agora),
+                foco_em_ficar: self.foco_em_ficar,
             }),
             de_novo,
         );
@@ -613,12 +641,21 @@ mod testes {
             diagonal: false,
             xis: false,
             circulo: false,
+            para_ficar: None,
         }
     }
 
     const SOLTAS: Teclas = Teclas {
         ombros: false,
         ..gesto(None)
+    };
+    const XIS: Teclas = Teclas {
+        xis: true,
+        ..SOLTAS
+    };
+    const PARA_FICAR: Teclas = Teclas {
+        para_ficar: Some(true),
+        ..SOLTAS
     };
 
     impl Bancada {
@@ -723,16 +760,66 @@ mod testes {
         // Soltar o gesto não responde nada.
         b.teclas(SOLTAS, 2100);
         assert_eq!(b.ultimo(), "nada");
-        b.teclas(
-            Teclas {
-                xis: true,
-                ..SOLTAS
-            },
-            4000,
-        );
+        b.teclas(PARA_FICAR, 3000);
+        b.teclas(SOLTAS, 3100);
+        b.teclas(XIS, 4000);
         assert!(b.ultimo().contains("Imagem na cena Sofá"));
         assert_eq!(b.comandos(), [Comando::Pulsos(1), Comando::Contagem(None)]);
         b.ate(60_000);
+        assert_eq!(b.acesas(), ["tv"]);
+    }
+
+    #[test]
+    fn o_foco_da_pergunta_nasce_em_voltar_e_o_xis_aperta_o_que_esta_em_foco() {
+        let foco = |b: &mut Bancada| match b.mostrados().pop() {
+            Some((NoAviso::Pergunta(pergunta), _)) => pergunta.foco_em_ficar,
+            outro => panic!("{outro:?}"),
+        };
+        let mut b = Bancada::nova(None);
+        b.ir_para(Lado::Direita, 0);
+        assert!(!foco(&mut b));
+        // Sem mexer no foco, ✕ cancela a troca.
+        b.teclas(XIS, 5000);
+        assert_eq!(b.acesas(), ["mesa"]);
+        b.teclas(SOLTAS, 5100);
+
+        // O foco levado para ficar segue lá, e a pergunta nova recomeça em
+        // voltar.
+        b.ir_para(Lado::Direita, 10_000);
+        b.mostrados();
+        b.teclas(PARA_FICAR, 13_000);
+        assert!(foco(&mut b));
+        b.teclas(SOLTAS, 13_100);
+        assert!(
+            b.mostrados().is_empty(),
+            "soltar o direcional não o devolve"
+        );
+        b.trabalho.atender(
+            Pedido::DaTela(DaTela::NaPergunta(NaPergunta::Voltar)),
+            b.em(14_000),
+        );
+        assert_eq!(b.acesas(), ["mesa"], "voltar não olha o foco");
+        b.ir_para(Lado::Direita, 20_000);
+        assert!(!foco(&mut b));
+
+        // Pelo teclado é a mesma pergunta.
+        for tecla in [NaPergunta::Focar(true), NaPergunta::Escolher] {
+            let quando = b.em(23_000);
+            b.trabalho
+                .atender(Pedido::DaTela(DaTela::NaPergunta(tecla)), quando);
+        }
+        assert!(b.trabalho.troca.pergunta().is_none());
+        assert_eq!(b.acesas(), ["tv"]);
+        // Sem pergunta aberta, uma tecla atrasada não faz nada.
+        let quando = b.em(24_000);
+        for tecla in [
+            NaPergunta::Focar(false),
+            NaPergunta::Escolher,
+            NaPergunta::Voltar,
+        ] {
+            b.trabalho
+                .atender(Pedido::DaTela(DaTela::NaPergunta(tecla)), quando);
+        }
         assert_eq!(b.acesas(), ["tv"]);
     }
 

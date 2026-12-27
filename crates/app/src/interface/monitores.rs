@@ -23,7 +23,7 @@ use crate::monitores::cenas::{
     Som,
 };
 use crate::monitores::computador::Computador;
-use crate::monitores::mensagens::{DaTela, Situacao};
+use crate::monitores::mensagens::{DaTela, NaPergunta, Situacao};
 use crate::monitores::trabalho::detalhe;
 use crate::sistema::TEM_MONITORES;
 use crate::tema;
@@ -87,12 +87,38 @@ impl Monitores {
     }
 }
 
+/// O que uma tecla do teclado faz com a pergunta aberta. `None`: a tecla não é
+/// da pergunta. `Some(None)`: é, mas não faz nada, para o foco da janela não
+/// andar por trás dela.
+fn tecla_da_pergunta(evento: &egui::Event) -> Option<Option<NaPergunta>> {
+    let egui::Event::Key {
+        key,
+        pressed,
+        repeat,
+        ..
+    } = evento
+    else {
+        return None;
+    };
+    let tecla = match key {
+        egui::Key::ArrowLeft => Some(NaPergunta::Focar(true)),
+        egui::Key::ArrowRight => Some(NaPergunta::Focar(false)),
+        egui::Key::Enter | egui::Key::Space => Some(NaPergunta::Escolher),
+        egui::Key::Escape => Some(NaPergunta::Voltar),
+        egui::Key::ArrowUp | egui::Key::ArrowDown | egui::Key::Tab => None,
+        _ => return None,
+    };
+    // Segurar o Enter que pediu a cena não responde à pergunta dela.
+    Some(tecla.filter(|_| *pressed && !*repeat))
+}
+
 impl Aplicativo {
     /// O residente contou como os monitores e as cenas estão.
     pub(super) fn receber_os_monitores(&mut self, situacao: Box<Situacao>) {
         if !self.monitores.mexeu {
             self.monitores.cenas = Some(situacao.cenas.clone());
         }
+        self.imagem.conferir(&situacao.computador);
         self.monitores.situacao = Some(situacao);
     }
 
@@ -106,6 +132,27 @@ impl Aplicativo {
             self.monitores.olhando = olhando;
             self.aos_monitores(DaTela::Olhar(olhando));
         }
+    }
+
+    /// Com a pergunta aberta, o teclado é dela, e não da janela.
+    pub(super) fn teclado_na_pergunta(&self, eventos: &mut Vec<egui::Event>) {
+        if self
+            .monitores
+            .situacao
+            .as_ref()
+            .is_none_or(|s| !s.perguntando)
+        {
+            return;
+        }
+        eventos.retain(|evento| match tecla_da_pergunta(evento) {
+            None => true,
+            Some(tecla) => {
+                if let Some(tecla) = tecla {
+                    self.aos_monitores(DaTela::NaPergunta(tecla));
+                }
+                false
+            }
+        });
     }
 
     fn aos_monitores(&self, pedido: DaTela) {
@@ -171,7 +218,7 @@ impl Aplicativo {
         };
         self.cabecalho_dos_monitores(ui, &cenas, &situacao);
         peca_que_some(ui, situacao.perguntando, |ui| {
-            ui.colored_label(tema::AMBAR, RichText::new(t.responda_na_tela).strong());
+            ui.colored_label(tema::AMBAR, RichText::new(t.responda_no_aviso).strong());
             ui.add_space(8.0);
         });
         self.cartoes_das_cenas(ui, &cenas, &situacao);
@@ -1099,6 +1146,7 @@ mod testes {
         app: Aplicativo,
         janela: eframe::Frame,
         tempo: f64,
+        em_foco: bool,
     }
 
     impl Tela {
@@ -1114,20 +1162,39 @@ mod testes {
                 app,
                 janela: eframe::Frame::_new_kittest(),
                 tempo: 0.0,
+                em_foco: true,
             };
             tela.sossegar();
             (tela, residente)
         }
 
+        /// O que o `main` faz quando a janela fecha para se refazer.
+        fn refazer(self) -> Self {
+            assert!(self.app.refazendo().is_some(), "a janela não fechou");
+            let ctx = egui::Context::default();
+            let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+            let mut tela = Self {
+                app: self.app.em_outra_janela(&cc, &["--pagina=Luz".to_owned()]),
+                ctx,
+                janela: eframe::Frame::_new_kittest(),
+                tempo: 0.0,
+                em_foco: true,
+            };
+            tela.sossegar();
+            tela
+        }
+
         fn quadro(&mut self, events: Vec<egui::Event>) {
             self.tempo += 0.05;
-            let entrada = egui::RawInput {
+            let mut entrada = egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1040.0, 720.0))),
                 time: Some(self.tempo),
+                focused: self.em_foco,
                 events,
                 ..Default::default()
             };
             let ctx = self.ctx.clone();
+            self.app.teclado_na_pergunta(&mut entrada.events);
             let mut saida = ctx.run_ui(entrada, |ui| {
                 eframe::App::logic(&mut self.app, &ctx, &mut self.janela);
                 eframe::App::ui(&mut self.app, ui, &mut self.janela);
@@ -1330,6 +1397,154 @@ mod testes {
         assert_eq!(perdidos, []);
         drop(tela);
         drop(residente);
+    }
+
+    /// A mesa, e a mesma mesa com a imagem na TV.
+    fn mesa_e_sofa() -> (Situacao, Situacao) {
+        let mut mesa = situacao();
+        mesa.cenas = padrao();
+        mesa.computador = mesa_e_tv();
+        mesa.agora = Some(MESA);
+        mesa.perguntando = false;
+        let mut sofa = mesa.clone();
+        sofa.agora = Some(SOFA);
+        for tela in &mut sofa.computador.telas {
+            tela.ativa = !tela.ativa;
+        }
+        assert_ne!(mesa.computador, sofa.computador);
+        (mesa, sofa)
+    }
+
+    #[test]
+    fn a_janela_se_refaz_quando_a_imagem_muda_e_volta_como_estava() {
+        let (mesa, mut sofa) = mesa_e_sofa();
+        sofa.perguntando = true;
+        let (mut tela, residente) = Tela::nova(mesa);
+        tela.tecla(egui::Key::ArrowRight);
+        tela.tecla(egui::Key::ArrowRight);
+        tela.tecla(egui::Key::ArrowDown);
+        let foco = tela.foco().expect("o foco").0;
+        tela.app.receber_os_monitores(Box::new(sofa.clone()));
+        tela.quadro(Vec::new());
+        assert_eq!(tela.app.refazendo(), None, "o sistema ainda ajeita tudo");
+        tela.sossegar();
+
+        let mut tela = tela.refazer();
+        assert_eq!(tela.app.pagina, super::super::Pagina::Monitores);
+        assert_eq!(tela.foco().map(|(id, _)| id), Some(foco));
+        assert_eq!(tela.app.monitores.escolhida, Some(SOFA));
+        assert_eq!(tela.app.monitores.situacao.as_deref(), Some(&sofa));
+        // Uma vez só: a janela nova já nasceu com a imagem no lugar.
+        sofa.perguntando = false;
+        tela.receber(&sofa);
+        assert_eq!(tela.app.refazendo(), None);
+        drop(tela);
+        let mensagens = residente.tudo();
+        assert!(
+            !mensagens.contains(&ParaOResidente::Encerrar),
+            "refazer a janela não encerra o aplicativo"
+        );
+        assert_eq!(
+            mensagens
+                .iter()
+                .filter_map(|mensagem| match mensagem {
+                    ParaOResidente::Monitores(DaTela::Olhar(olhar)) => Some(*olhar),
+                    _ => None,
+                })
+                .next_back(),
+            Some(true),
+            "o residente segue olhando os monitores"
+        );
+    }
+
+    #[test]
+    fn a_janela_so_se_refaz_em_foco_e_so_quando_a_imagem_muda() {
+        let (mesa, sofa) = mesa_e_sofa();
+        let (mut tela, _residente) = Tela::nova(mesa.clone());
+        // Outra saída de som, ou um monitor sem imagem que sai, não mexem nela.
+        let mut som = mesa;
+        som.computador.saida_em_uso = Some("outra".to_owned());
+        som.computador.telas.retain(|tela| tela.ativa);
+        tela.receber(&som);
+        assert_eq!(tela.app.refazendo(), None);
+        // Atrás de um jogo ela espera.
+        tela.em_foco = false;
+        tela.receber(&sofa);
+        assert_eq!(tela.app.refazendo(), None);
+        tela.em_foco = true;
+        tela.quadro(Vec::new());
+        assert!(tela.app.refazendo().is_some());
+        // O HDR sozinho também conta.
+        let mut tela = tela.refazer();
+        let mut com_hdr = sofa;
+        for tela in com_hdr.computador.telas.iter_mut().filter(|t| t.ativa) {
+            tela.hdr = Some(!tela.hdr.unwrap_or(false));
+        }
+        tela.receber(&com_hdr);
+        assert!(tela.app.refazendo().is_some());
+        // O aplicativo encerrando vale mais.
+        tela.app.imagem.desistir();
+        assert_eq!(tela.app.refazendo(), None);
+    }
+
+    #[test]
+    fn com_a_pergunta_aberta_o_teclado_e_dela() {
+        let (_, mut sofa) = mesa_e_sofa();
+        sofa.perguntando = true;
+        let (mut tela, residente) = Tela::nova(sofa.clone());
+        let foco = tela.foco();
+        for tecla in [
+            egui::Key::ArrowDown,
+            egui::Key::ArrowLeft,
+            egui::Key::ArrowRight,
+            egui::Key::Enter,
+            egui::Key::Escape,
+        ] {
+            tela.tecla(tecla);
+        }
+        assert_eq!(tela.foco(), foco, "o foco da janela não anda por trás");
+        // Respondida, o teclado volta para a janela.
+        sofa.perguntando = false;
+        tela.receber(&sofa);
+        tela.tecla(egui::Key::ArrowDown);
+        assert_ne!(tela.foco(), foco);
+        drop(tela);
+        let pedidos: Vec<DaTela> = residente
+            .tudo()
+            .into_iter()
+            .filter_map(|mensagem| match mensagem {
+                ParaOResidente::Monitores(pedido) => Some(pedido),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            pedidos,
+            [
+                DaTela::Olhar(true),
+                DaTela::NaPergunta(NaPergunta::Focar(true)),
+                DaTela::NaPergunta(NaPergunta::Focar(false)),
+                DaTela::NaPergunta(NaPergunta::Escolher),
+                DaTela::NaPergunta(NaPergunta::Voltar),
+            ]
+        );
+    }
+
+    #[test]
+    fn segurar_o_enter_que_pediu_a_cena_nao_responde_a_pergunta() {
+        let evento = |pressed, repeat| egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed,
+            repeat,
+            modifiers: egui::Modifiers::NONE,
+        };
+        assert_eq!(tecla_da_pergunta(&evento(true, true)), Some(None));
+        assert_eq!(tecla_da_pergunta(&evento(false, false)), Some(None));
+        assert_eq!(
+            tecla_da_pergunta(&evento(true, false)),
+            Some(Some(NaPergunta::Escolher))
+        );
+        assert_eq!(tecla_da_pergunta(&egui::Event::Text("a".to_owned())), None);
     }
 
     #[test]

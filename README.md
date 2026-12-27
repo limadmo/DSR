@@ -99,7 +99,7 @@ Só no Windows. Uma **cena** guarda onde a imagem aparece (só na mesa, só na T
 
 - **Pela tela Telas e som ou pelo Menu rápido:** ✕ na cena.
 - **De qualquer lugar, até dentro do jogo:** segure L1 + R1 e um lado do direcional por 2 segundos. Soltar antes cancela. Esquerda volta sempre para a mesa. Com mais de uma cena no mesmo lado, cada toque passa para a próxima.
-- **Se a TV não mostrar nada:** ao ir só para a TV, o aplicativo pergunta se você está vendo a imagem. ✕ fica, ○ volta, e sem resposta em 15 segundos tudo volta como estava. Os LEDs do controle contam o tempo, para quem não está vendo.
+- **Se a TV não mostrar nada:** ao ir só para a TV, o aplicativo pergunta se você está vendo a imagem. O foco começa em "Voltar agora": ✕ ou ○ voltam na hora. Para ficar, vá para a esquerda no direcional e aperte ✕. Sem resposta em 15 segundos, tudo volta como estava. No teclado, valem as setas, Enter e Esc. Os LEDs do controle contam o tempo, para quem não está vendo.
 - **Se o aplicativo fechar no meio:** outro processo dele devolve a imagem.
 
 A TV e o monitor precisam estar ligados ao computador ao mesmo tempo.

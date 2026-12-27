@@ -676,6 +676,7 @@ mod testes {
     use super::*;
     use crate::controle_virtual::ParaJogos;
     use crate::demonstracao;
+    use crate::monitores::mensagens::NaPergunta;
     use crate::monitores::mensagens::testes::situacao;
     use crate::tema::Tema;
 
@@ -787,6 +788,10 @@ mod testes {
             ParaOResidente::Monitores(DaTela::Ir(3)),
             ParaOResidente::Monitores(DaTela::Guardar(situacao().cenas)),
             ParaOResidente::Monitores(DaTela::Olhar(true)),
+            ParaOResidente::Monitores(DaTela::NaPergunta(NaPergunta::Voltar)),
+            ParaOResidente::Monitores(DaTela::NaPergunta(NaPergunta::Escolher)),
+            ParaOResidente::Monitores(DaTela::NaPergunta(NaPergunta::Focar(false))),
+            ParaOResidente::Monitores(DaTela::NaPergunta(NaPergunta::Focar(true))),
             ParaOResidente::Encerrar,
         ]
     }

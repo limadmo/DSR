@@ -32,6 +32,7 @@ mod ligacao;
 mod monitores;
 mod navegacao;
 mod paginas;
+mod refazer;
 
 use std::cell::Cell;
 use std::sync::Arc;
@@ -61,6 +62,7 @@ use crate::tema::{self, Tema};
 pub use ligacao::Ligacao;
 use ligacao::Recado;
 use navegacao::{Comando, Direcao};
+pub use refazer::{Lugar, NaJanela};
 
 /// Menor margem do conteúdo das páginas. A da direita fica dentro da
 /// rolagem, e a barra fina de rolagem é desenhada sobre ela.
@@ -142,8 +144,16 @@ const TAMANHO_DA_JANELA: egui::Vec2 = egui::vec2(1040.0, 720.0);
 /// Menor tamanho que a janela aceita, em pontos.
 const MENOR_JANELA: egui::Vec2 = egui::vec2(760.0, 520.0);
 
-/// Como criar a janela.
-pub fn janela() -> egui::ViewportBuilder {
+/// Como criar a janela. Com `lugar`, onde estava a que ela substitui.
+pub fn janela(lugar: Option<&Lugar>) -> egui::ViewportBuilder {
+    let nova = nova_janela();
+    match lugar {
+        Some(lugar) => lugar.aplicar(nova),
+        None => nova,
+    }
+}
+
+fn nova_janela() -> egui::ViewportBuilder {
     egui::ViewportBuilder::default()
         .with_title("DSR")
         .with_app_id("dsr")
@@ -400,6 +410,8 @@ pub struct Aplicativo {
     steam_aberta: (f64, bool),
     /// As cenas de monitor.
     monitores: monitores::Monitores,
+    /// Onde a imagem está, para refazer a janela quando ela muda.
+    imagem: refazer::Imagem,
 }
 
 impl Aplicativo {
@@ -503,6 +515,7 @@ impl Aplicativo {
             aviso_do_medidor: false,
             steam_aberta: (f64::NEG_INFINITY, false),
             monitores: monitores::Monitores::default(),
+            imagem: refazer::Imagem::default(),
         }
     }
 
@@ -1348,6 +1361,7 @@ impl eframe::App for Aplicativo {
                 // saber que a janela fecha.
                 Recado::Fechar => {
                     self.fechando = true;
+                    self.imagem.desistir();
                     ctx.send_viewport_cmd(ViewportCommand::Close);
                     ctx.request_repaint();
                 }
@@ -1365,6 +1379,7 @@ impl eframe::App for Aplicativo {
                 self.ligacao.enviar(ParaOResidente::Encerrar);
             }
         }
+        self.refazer_se_a_imagem_mudou(ctx);
         self.navegar(ctx);
         // O direcional apertado repete: o quadro da repetição não depende de
         // o serviço avisar.
@@ -1534,6 +1549,7 @@ impl eframe::App for Aplicativo {
         let imaginario = matches!(&estado.conexao, Conexao::Conectado(a) if a.imaginario);
         // Com a pergunta da troca de monitor aberta, as teclas são dela.
         let respondendo = self.monitores.respondendo(estado.entrada.as_ref());
+        self.teclado_na_pergunta(&mut entrada.events);
         let comandos = self.leitor.comandos(
             estado.entrada.as_ref(),
             agora,

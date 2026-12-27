@@ -36,6 +36,19 @@ pub enum DaTela {
     /// A tela dos monitores está à vista: vale acompanhar o que é ligado e
     /// desligado.
     Olhar(bool),
+    /// Uma tecla do teclado, com a pergunta aberta e a janela em foco.
+    NaPergunta(NaPergunta),
+}
+
+/// O que se faz na pergunta, pelo controle ou pelo teclado.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NaPergunta {
+    /// Leva o foco para ficar (`true`) ou para voltar (`false`).
+    Focar(bool),
+    /// Aperta o botão em foco.
+    Escolher,
+    /// Volta, esteja o foco onde estiver.
+    Voltar,
 }
 
 /// O que o aviso por cima do jogo mostra. Um de cada vez.
@@ -89,12 +102,14 @@ pub struct Pergunta {
     pub titulo: String,
     /// O que acontece sem resposta.
     pub detalhe: String,
-    /// O texto do ✕.
+    /// O texto do botão que aceita a troca.
     pub ficar: String,
-    /// O texto do ○.
+    /// O texto do que a cancela.
     pub voltar: String,
     /// Quanto falta, em milissegundos.
     pub falta_ms: u32,
+    /// O foco está em ficar. Senão, está em voltar, onde ele nasce.
+    pub foco_em_ficar: bool,
 }
 
 /// Um recado curto, no alto da tela.
@@ -266,6 +281,15 @@ impl DaTela {
                 e.u8(3);
                 e.booleano(*olhar);
             }
+            Self::NaPergunta(tecla) => {
+                e.u8(4);
+                e.u8(match tecla {
+                    NaPergunta::Voltar => 0,
+                    NaPergunta::Escolher => 1,
+                    NaPergunta::Focar(false) => 2,
+                    NaPergunta::Focar(true) => 3,
+                });
+            }
         }
     }
 
@@ -274,6 +298,13 @@ impl DaTela {
             1 => Ok(Self::Ir(l.u32()?)),
             2 => Ok(Self::Guardar(ler_cenas(l)?)),
             3 => Ok(Self::Olhar(l.booleano()?)),
+            4 => Ok(Self::NaPergunta(match l.u8()? {
+                0 => NaPergunta::Voltar,
+                1 => NaPergunta::Escolher,
+                2 => NaPergunta::Focar(false),
+                3 => NaPergunta::Focar(true),
+                _ => return Err(Erro::Invalida("tecla da pergunta")),
+            })),
             _ => Err(Erro::Invalida("pedido dos monitores")),
         }
     }
@@ -308,6 +339,7 @@ impl NoAviso {
                 e.texto(&pergunta.ficar);
                 e.texto(&pergunta.voltar);
                 e.u32(pergunta.falta_ms);
+                e.booleano(pergunta.foco_em_ficar);
             }
             Self::Recado(recado) => {
                 e.u8(3);
@@ -348,6 +380,7 @@ impl NoAviso {
                 ficar: l.texto()?.to_owned(),
                 voltar: l.texto()?.to_owned(),
                 falta_ms: l.u32()?,
+                foco_em_ficar: l.booleano()?,
             }),
             3 => Self::Recado(Recado {
                 texto: l.texto()?.to_owned(),
@@ -409,6 +442,7 @@ pub mod testes {
                 ficar: "Ficar".to_owned(),
                 voltar: "Voltar".to_owned(),
                 falta_ms: 15_000,
+                foco_em_ficar: true,
             }),
             NoAviso::Recado(Recado {
                 texto: "Imagem na cena Sofá".to_owned(),

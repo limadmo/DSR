@@ -562,6 +562,10 @@ struct Trabalho {
     luzes_da_contagem: Option<u8>,
     /// O gesto dos monitores, como foi avisado pela última vez.
     teclas_do_gesto: Teclas,
+    /// O que já estava apertado quando a pergunta apareceu, até ser solto.
+    de_antes_da_pergunta: Teclas,
+    /// A pergunta já estava aberta no relatório anterior.
+    perguntava: bool,
     avisar_o_gesto: Box<dyn Fn(Teclas) + Send>,
 }
 
@@ -615,6 +619,8 @@ impl Trabalho {
             contagem: None,
             luzes_da_contagem: None,
             teclas_do_gesto: Teclas::default(),
+            de_antes_da_pergunta: Teclas::default(),
+            perguntava: false,
             avisar_o_gesto,
         }
     }
@@ -1355,12 +1361,27 @@ impl Trabalho {
 
     /// Avisa a troca de monitor do que mudou no gesto dela. Quase todo
     /// relatório não muda nada aqui, e o que é do jogo fica no jogo: o
-    /// direcional só conta com L1 e R1 presos, e o ✕ e o ○, com a pergunta
-    /// aberta.
+    /// direcional só conta com L1 e R1 presos ou com a pergunta aberta, e o ✕
+    /// e o ○, só com ela.
     fn acompanhar_o_gesto(&mut self, entrada: Option<&Entrada>) {
+        let perguntando = self.contagem.is_some();
         let teclas = entrada.map_or_else(Teclas::default, |entrada| {
-            teclas_do_gesto(entrada, self.contagem.is_some())
+            teclas_do_gesto(entrada, perguntando)
         });
+        // O que já vinha apertado quando a pergunta apareceu não é resposta:
+        // conta só depois de solto e apertado de novo.
+        self.de_antes_da_pergunta = if perguntando && !self.perguntava {
+            teclas.so_a_resposta()
+        } else {
+            teclas.ainda(self.de_antes_da_pergunta)
+        };
+        // Com L1 e R1, o direcional é o gesto, e não a pergunta. Soltar os
+        // dois antes dele não pode tirar o foco de onde está.
+        if teclas.ombros {
+            self.de_antes_da_pergunta.para_ficar = teclas.para_ficar;
+        }
+        self.perguntava = perguntando;
+        let teclas = teclas.sem(self.de_antes_da_pergunta);
         if teclas != self.teclas_do_gesto {
             self.teclas_do_gesto = teclas;
             (self.avisar_o_gesto)(teclas);
@@ -1571,6 +1592,11 @@ fn teclas_do_gesto(entrada: &Entrada, perguntando: bool) -> Teclas {
         diagonal: ombros && lado.is_none() && direcional != Direcional::Neutro,
         xis: perguntando && entrada.botoes.xis(),
         circulo: perguntando && entrada.botoes.circulo(),
+        para_ficar: match lado.filter(|_| perguntando) {
+            Some(Lado::Esquerda) => Some(true),
+            Some(Lado::Direita) => Some(false),
+            _ => None,
+        },
     }
 }
 
@@ -1961,6 +1987,60 @@ mod testes {
         let resposta = teclas_do_gesto(&relatorio(8, 0x20, 0), true);
         assert!(resposta.xis && !resposta.circulo);
         assert!(teclas_do_gesto(&relatorio(8, 0x40, 0), true).circulo);
+        // E o direcional escolhe entre ficar (esquerda, 6) e voltar (2).
+        let para = |direcional, ombros, perguntando| {
+            teclas_do_gesto(&relatorio(direcional, 0, ombros), perguntando).para_ficar
+        };
+        assert_eq!(para(6, 0, true), Some(true));
+        assert_eq!(para(2, 0, true), Some(false));
+        assert_eq!(para(0, 0, true), None, "para cima não há botão");
+
+        assert_eq!(para(6, 0, false), None, "sem pergunta, é do jogo");
+    }
+
+    #[test]
+    fn o_que_ja_vinha_apertado_nao_responde_a_pergunta() {
+        let (mut trabalho, _) = trabalho();
+        let relatorio = |tecla: u8| ler(&com(0, BOTOES, tecla));
+        let xis_e_direita = relatorio(0x20 | 2);
+        trabalho.acompanhar_o_gesto(Some(&xis_e_direita));
+        trabalho.atender(Comando::Contagem(Some(Instant::now())), None);
+        trabalho.acompanhar_o_gesto(Some(&xis_e_direita));
+        trabalho.acompanhar_o_gesto(Some(&xis_e_direita));
+        assert_eq!(trabalho.teclas_do_gesto, Teclas::default());
+        // Solto e apertado de novo, vale.
+        trabalho.acompanhar_o_gesto(Some(&relatorio(8)));
+        trabalho.acompanhar_o_gesto(Some(&xis_e_direita));
+        assert!(trabalho.teclas_do_gesto.xis);
+        assert_eq!(trabalho.teclas_do_gesto.para_ficar, Some(false));
+    }
+
+    #[test]
+    fn soltar_l1_e_r1_antes_do_direcional_nao_tira_o_foco_do_lugar() {
+        let (mut trabalho, _) = trabalho();
+        let relatorio = |tecla: u8, ombros: u8| {
+            let mut dados = com(0, BOTOES, tecla);
+            dados[BOTOES + 1] = ombros;
+            ler(&dados)
+        };
+        trabalho.acompanhar_o_gesto(Some(&relatorio(6, 3)));
+        trabalho.atender(Comando::Contagem(Some(Instant::now())), None);
+        for ombros in [3, 1, 0] {
+            trabalho.acompanhar_o_gesto(Some(&relatorio(6, ombros)));
+            assert_eq!(trabalho.teclas_do_gesto.para_ficar, None, "{ombros}");
+        }
+        // O gesto refeito com a pergunta aberta também não o leva.
+        for (tecla, ombros) in [(8, 0), (8, 3), (6, 3), (6, 0)] {
+            trabalho.acompanhar_o_gesto(Some(&relatorio(tecla, ombros)));
+            assert_eq!(
+                trabalho.teclas_do_gesto.para_ficar, None,
+                "{tecla} {ombros}"
+            );
+        }
+        // Solto e apertado sozinho, leva.
+        trabalho.acompanhar_o_gesto(Some(&relatorio(8, 0)));
+        trabalho.acompanhar_o_gesto(Some(&relatorio(6, 0)));
+        assert_eq!(trabalho.teclas_do_gesto.para_ficar, Some(true));
     }
 
     #[test]

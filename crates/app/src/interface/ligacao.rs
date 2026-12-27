@@ -14,7 +14,7 @@
 use std::io::{self, Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
@@ -28,6 +28,9 @@ use crate::servico::Estado;
 /// Quanto esperar pela primeira mensagem do residente. Ele a manda assim que
 /// abre a interface; sem ela, este processo não foi aberto por um residente.
 const ESPERA_PELO_OLA: Duration = Duration::from_secs(5);
+
+/// A janela de agora. Ela pode ser refeita ([`super::refazer`]).
+type Janela = Arc<Mutex<Option<egui::Context>>>;
 
 /// O que o residente pede à janela.
 #[derive(Debug, Clone, PartialEq)]
@@ -51,7 +54,7 @@ pub struct Ligacao {
     recados: Receiver<Recado>,
     /// A janela, para a thread de leitura acordá-la. Só existe depois que o
     /// eframe a cria.
-    janela: Arc<OnceLock<egui::Context>>,
+    janela: Janela,
     /// A janela está à vista (e não minimizada).
     a_vista: Arc<AtomicBool>,
 }
@@ -73,7 +76,7 @@ impl Ligacao {
         saida: impl Write + Send + 'static,
     ) -> Result<(Self, Ola), String> {
         let estado = Arc::new(Mutex::new(Estado::default()));
-        let janela = Arc::new(OnceLock::new());
+        let janela = Janela::default();
         let a_vista = Arc::new(AtomicBool::new(true));
         let (envia_ola, ola) = mpsc::channel();
         let (envia_recado, recados) = mpsc::channel();
@@ -102,8 +105,7 @@ impl Ligacao {
 
     /// A janela existe: daqui em diante a thread de leitura a acorda.
     pub fn acordar(&self, janela: &egui::Context) {
-        // Só há uma janela por processo; uma segunda chamada não muda nada.
-        let _ = self.janela.set(janela.clone());
+        *travar(&self.janela) = Some(janela.clone());
     }
 
     /// Cópia do estado mais recente.
@@ -135,11 +137,15 @@ impl Ligacao {
 struct Leitor {
     estado: Arc<Mutex<Estado>>,
     recados: Sender<Recado>,
-    janela: Arc<OnceLock<egui::Context>>,
+    janela: Janela,
     a_vista: Arc<AtomicBool>,
 }
 
 impl Leitor {
+    fn janela(&self) -> Option<egui::Context> {
+        travar(&self.janela).clone()
+    }
+
     /// Lê até o residente fechar o canal. A primeira mensagem tem de ser o
     /// olá, que vai por `ola`; as outras são atendidas aqui.
     fn ler(self, mut entrada: impl Read, ola: &Sender<Result<Box<Ola>, String>>) {
@@ -160,7 +166,7 @@ impl Leitor {
             match proxima(&mut entrada) {
                 Ok(Some(ParaAInterface::Estado { mudanca, estado })) => {
                     *travar(&self.estado) = *estado;
-                    if let (Some(mudanca), Some(janela)) = (mudanca, self.janela.get()) {
+                    if let (Some(mudanca), Some(janela)) = (mudanca, self.janela()) {
                         let a_vista = self.a_vista.load(Ordering::Relaxed);
                         let em_foco = janela.input(|i| i.focused);
                         if let Some(espera) = super::quadro_do_aviso(mudanca, a_vista, em_foco) {
@@ -191,7 +197,7 @@ impl Leitor {
     /// Entrega um recado e acorda a janela para atendê-lo.
     fn dar(&self, recado: Recado) {
         let _ = self.recados.send(recado);
-        if let Some(janela) = self.janela.get() {
+        if let Some(janela) = self.janela() {
             janela.request_repaint();
         }
     }

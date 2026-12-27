@@ -476,7 +476,7 @@ textos! {
     cenas_no_padrao,
     so_um_monitor,
     so_um_monitor_nota,
-    responda_na_tela,
+    responda_no_aviso,
     continue_segurando,
     escolha_no_direcional,
     ja_na_cena,

@@ -59,7 +59,7 @@ use std::time::{Duration, Instant};
 use bandeja::Pedido;
 use canal::Ola;
 use idioma::{com, t};
-use interface::Ligacao;
+use interface::{Aplicativo, Ligacao, NaJanela};
 
 /// Quantas vezes procurar a cópia que tem a porta antes de desistir dela.
 const TENTATIVAS_DE_AVISAR: u32 = 3;
@@ -150,27 +150,41 @@ fn ficar_residente(argumentos: &[String]) -> Result<(), String> {
 /// O processo da janela, aberto pelo residente.
 fn abrir_a_interface(argumentos: &[String]) -> Result<(), String> {
     let mut ligacao = Some(Ligacao::com_o_residente()?);
-    // A janela tenta primeiro só com a API de vídeo do sistema; se a placa
-    // não atender por ela, abre de novo com o padrão do eframe.
-    let mut resultado = Ok(());
-    for tentativa in video::tentativas() {
-        resultado = abrir(argumentos, &mut ligacao, &tentativa);
-        if !video::vale_outra(&tentativa, &resultado) {
-            break;
+    let mut aplicativo = None;
+    loop {
+        // A janela tenta primeiro só com a API de vídeo do sistema; se a placa
+        // não atender por ela, abre de novo com o padrão do eframe.
+        let mut resultado = Ok(());
+        for tentativa in video::tentativas() {
+            resultado = abrir(argumentos, &mut ligacao, &mut aplicativo, &tentativa);
+            if !video::vale_outra(&tentativa, &resultado) {
+                break;
+            }
+        }
+        resultado.map_err(|e| com(t().erro_janela_nao_abriu, &[&e]))?;
+        // A imagem mudou de monitor: a janela fechou só para se refazer.
+        if aplicativo
+            .as_ref()
+            .and_then(Aplicativo::refazendo)
+            .is_none()
+        {
+            return Ok(());
         }
     }
-    resultado.map_err(|e| com(t().erro_janela_nao_abriu, &[&e]))
 }
 
-/// Abre a janela e a mantém até ela fechar.
+/// Abre a janela e a mantém até ela fechar. O aplicativo fica em `aplicativo`,
+/// e o que já estiver lá passa para a janela nova.
 fn abrir(
     argumentos: &[String],
     ligacao: &mut Option<(Ligacao, Ola)>,
+    aplicativo: &mut Option<Aplicativo>,
     tentativa: &video::Tentativa,
 ) -> eframe::Result {
+    let lugar = aplicativo.as_ref().and_then(Aplicativo::refazendo);
     let opcoes = eframe::NativeOptions {
-        viewport: interface::janela(),
-        centered: true,
+        viewport: interface::janela(lugar.as_ref()),
+        centered: !lugar.is_some_and(|lugar| lugar.sabido()),
         wgpu_options: tentativa.configuracao.clone(),
         ..Default::default()
     };
@@ -181,10 +195,13 @@ fn abrir(
             tentativa.conferir(cc)?;
             // A ligação só passa adiante depois que a placa de vídeo serviu:
             // numa segunda tentativa ela ainda está aqui.
-            let (ligacao, ola) = ligacao.take().ok_or(t().erro_ligacao_usada)?;
-            Ok(Box::new(interface::Aplicativo::novo(
-                cc, argumentos, ligacao, ola,
-            )))
+            let novo = if let Some(antigo) = aplicativo.take() {
+                antigo.em_outra_janela(cc, argumentos)
+            } else {
+                let (ligacao, ola) = ligacao.take().ok_or(t().erro_ligacao_usada)?;
+                Aplicativo::novo(cc, argumentos, ligacao, ola)
+            };
+            Ok(Box::new(NaJanela(aplicativo.insert(novo))))
         }),
     )
 }

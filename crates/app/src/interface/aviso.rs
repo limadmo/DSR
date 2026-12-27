@@ -468,7 +468,7 @@ fn desenhar_a_pergunta(
             ),
             vec2(largura, altura),
         );
-        if botao(ui, caixa, texto, ficar, e) {
+        if botao(ui, caixa, texto, ficar, pergunta.foco_em_ficar == ficar, e) {
             resposta = Some(ficar);
         }
     }
@@ -507,9 +507,12 @@ fn segundos(falta: Duration) -> u64 {
     falta.as_millis().div_ceil(1000).try_into().unwrap_or(0)
 }
 
-fn botao(ui: &mut Ui, caixa: Rect, texto: &str, ficar: bool, e: f32) -> bool {
+/// Um botão da pergunta. O em foco leva a cor, o anel e o ✕, que é o que o
+/// aperta. O ○ volta sempre, e por isso aparece em voltar quando o foco não
+/// está nele.
+fn botao(ui: &mut Ui, caixa: Rect, texto: &str, ficar: bool, em_foco: bool, e: f32) -> bool {
     let resposta = ui.interact(caixa, ui.scope_id().with(ficar), Sense::click());
-    let (fundo, cor) = if ficar {
+    let (fundo, cor) = if em_foco {
         (CORES.destaque, CORES.sobre_destaque)
     } else {
         (CORES.tecla, CORES.texto)
@@ -521,17 +524,27 @@ fn botao(ui: &mut Ui, caixa: Rect, texto: &str, ficar: bool, e: f32) -> bool {
     };
     let pintor = ui.painter();
     pintor.rect_filled(caixa, caixa.height() / 2.0, fundo);
+    if em_foco {
+        let anel = caixa.expand(5.0 * e);
+        pintor.rect_stroke(
+            anel,
+            anel.height() / 2.0,
+            Stroke::new(2.5 * e, CORES.destaque),
+            StrokeKind::Middle,
+        );
+    }
     let galeria = pintor.layout_no_wrap(texto.to_owned(), FontId::proportional(18.0 * e), cor);
-    let simbolo = 18.0 * e;
-    let vao = 12.0 * e;
+    let com_simbolo = em_foco || !ficar;
+    let simbolo = if com_simbolo { 18.0 * e } else { 0.0 };
+    let vao = if com_simbolo { 12.0 * e } else { 0.0 };
     let x = caixa.center().x - (simbolo + vao + galeria.size().x) / 2.0;
     let c = pos2(x + simbolo / 2.0, caixa.center().y);
     let traco = Stroke::new(2.6 * e, cor);
-    if ficar {
+    if em_foco {
         let d = simbolo * 0.38;
         pintor.line_segment([c + vec2(-d, -d), c + vec2(d, d)], traco);
         pintor.line_segment([c + vec2(-d, d), c + vec2(d, -d)], traco);
-    } else {
+    } else if com_simbolo {
         pintor.circle_stroke(c, simbolo * 0.42, traco);
     }
     let onde = pos2(x + simbolo + vao, caixa.center().y - galeria.size().y / 2.0);
@@ -600,6 +613,7 @@ mod testes {
             ficar: String::new(),
             voltar: String::new(),
             falta_ms: 0,
+            foco_em_ficar: false,
         });
         for monitor in [
             vec2(3840.0, 2160.0),

@@ -27,6 +27,46 @@ pub struct Teclas {
     pub xis: bool,
     /// ○ apertado.
     pub circulo: bool,
+    /// Com a pergunta aberta, o botão para onde o direcional aponta: ficar,
+    /// à esquerda (`true`), ou voltar, à direita.
+    pub para_ficar: Option<bool>,
+}
+
+impl Teclas {
+    /// O que serve de resposta à pergunta.
+    #[must_use]
+    pub fn so_a_resposta(self) -> Self {
+        Self {
+            xis: self.xis,
+            circulo: self.circulo,
+            para_ficar: self.para_ficar,
+            ..Self::default()
+        }
+    }
+
+    /// As de `velhas` que seguem apertadas aqui.
+    #[must_use]
+    pub fn ainda(self, velhas: Self) -> Self {
+        Self {
+            xis: self.xis && velhas.xis,
+            circulo: self.circulo && velhas.circulo,
+            para_ficar: self
+                .para_ficar
+                .filter(|_| self.para_ficar == velhas.para_ficar),
+            ..Self::default()
+        }
+    }
+
+    /// Estas teclas sem a resposta que está em `velhas`.
+    #[must_use]
+    pub fn sem(self, velhas: Self) -> Self {
+        Self {
+            xis: self.xis && !velhas.xis,
+            circulo: self.circulo && !velhas.circulo,
+            para_ficar: self.para_ficar.filter(|_| velhas.para_ficar.is_none()),
+            ..self
+        }
+    }
 }
 
 /// Um destino do gesto: a cena `vez` (contando do zero) de um lado.
@@ -132,6 +172,7 @@ mod testes {
             diagonal: false,
             xis: false,
             circulo: false,
+            para_ficar: None,
         }
     }
 
