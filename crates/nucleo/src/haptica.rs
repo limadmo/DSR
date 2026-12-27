@@ -25,9 +25,10 @@
 //! | 77 a 137 | zeros |
 //! | 138 a 141 | CRC, com a semente dos relatórios de saída |
 //!
-//! Dos sete bytes do sub-pacote de controle só o último tem significado
-//! conhecido: um contador que avança a cada quadro. Os outros seis são os
-//! valores que funcionaram no controle real.
+//! Dos sete bytes do sub-pacote de controle só os dois últimos têm
+//! significado conhecido: a reserva de som ([`crate::som::RESERVA`]) e um
+//! contador que avança a cada quadro. Os outros cinco são os valores que
+//! funcionaram no controle real.
 //!
 //! Quem envia precisa manter o ritmo: um relatório a cada
 //! [`NANOSSEGUNDOS_POR_QUADRO`]. Mais devagar, o controle fica sem sinal e a
@@ -78,8 +79,9 @@ const INICIO_DO_CRC: usize = TAMANHO - 4;
 const CABECALHO_DO_CONTROLE: u8 = 0x91;
 /// Sub-pacote de háptica: identificador 0x12, com byte de tamanho.
 pub(crate) const CABECALHO_DA_HAPTICA: u8 = 0x92;
-/// Sub-pacote de controle sem o contador: cabeçalho, tamanho e os seis bytes
-/// de significado desconhecido que funcionaram no controle real.
+/// Sub-pacote de controle sem o contador: cabeçalho, tamanho, os cinco bytes
+/// de significado desconhecido que funcionaram no controle real e a reserva
+/// de som ([`crate::som::RESERVA`]).
 pub(crate) const CONTROLE_SEM_CONTADOR: [u8; 8] =
     [CABECALHO_DO_CONTROLE, 7, 0xFE, 0, 0, 0, 0, 0xFF];
 const CONTADOR: usize = INICIO_DO_CONTROLE + CONTROLE_SEM_CONTADOR.len();

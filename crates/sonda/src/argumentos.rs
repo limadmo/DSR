@@ -2,7 +2,7 @@
 
 use ds_nucleo::gatilho::EfeitoGatilho;
 use ds_nucleo::saida::{Cor, ModoDeVibracao, SaidaDeAudio};
-use ds_nucleo::som::Destino;
+use ds_nucleo::som::{self, Destino};
 
 use crate::audio;
 use crate::falha::Falha;
@@ -46,6 +46,8 @@ Comandos:
                           ps5 (0x15) ou fone (0x16); padrões: 2000 ms e 440 Hz.
                           Opções só deste comando:
                           --volume N       volume pedido ao controle (padrão: 100)
+                          --reserva N      reserva de som pedida ao controle, de 0 a 255
+                                           (padrão: 255); com pouca, o som pode picotar
                           --ambiente       no lugar do tom, um som ambiente sintetizado
   escutar [ms]            experimento, só por Bluetooth: liga o microfone do controle,
                           capta (padrão: 6000 ms), mede o nível e grava escuta.wav
@@ -202,6 +204,7 @@ pub(crate) fn interpretar(argumentos: &[String]) -> Result<Opcoes, Falha> {
     let mut lendo = false;
     let mut com_comandos = false;
     let mut volume = None;
+    let mut reserva = None;
     let mut ambiente = false;
     let mut posicionais: Vec<&str> = Vec::new();
     let mut resto = argumentos.iter();
@@ -251,6 +254,12 @@ pub(crate) fn interpretar(argumentos: &[String]) -> Result<Opcoes, Falha> {
                     .next()
                     .ok_or_else(|| Falha::uso("--volume precisa de um número"))?;
                 volume = Some(byte(valor, "--volume")?);
+            }
+            "--reserva" => {
+                let valor = resto
+                    .next()
+                    .ok_or_else(|| Falha::uso("--reserva precisa de um número"))?;
+                reserva = Some(byte(valor, "--reserva")?);
             }
             "--ambiente" => ambiente = true,
             "--sem-neutro" => sem_neutro = true,
@@ -394,6 +403,7 @@ pub(crate) fn interpretar(argumentos: &[String]) -> Result<Opcoes, Falha> {
                     TOCAR_HERTZ_MINIMO..=TOCAR_HERTZ_MAXIMO,
                 )?,
                 volume: volume.unwrap_or(tocar::VOLUME_PADRAO),
+                reserva: reserva.unwrap_or(som::RESERVA),
                 ambiente,
             })
         }
@@ -479,8 +489,11 @@ pub(crate) fn interpretar(argumentos: &[String]) -> Result<Opcoes, Falha> {
             "--amplitude, --sem-neutro, --lendo e --com-comandos só valem para haptica",
         ));
     }
-    if (volume.is_some() || ambiente) && !matches!(comando, Comando::Tocar(_)) {
-        return Err(Falha::uso("--volume e --ambiente só valem para tocar"));
+    if (volume.is_some() || reserva.is_some() || ambiente) && !matches!(comando, Comando::Tocar(_))
+    {
+        return Err(Falha::uso(
+            "--volume, --reserva e --ambiente só valem para tocar",
+        ));
     }
     Ok(Opcoes { indice, comando })
 }
@@ -715,6 +728,7 @@ mod testes {
                 milissegundos,
                 hertz,
                 volume,
+                reserva: som::RESERVA,
                 ambiente: false,
             })
         };
@@ -742,9 +756,23 @@ mod testes {
                 milissegundos: 8000,
                 hertz: 440,
                 volume: 100,
+                reserva: som::RESERVA,
                 ambiente: true,
             })
         );
+        assert_eq!(
+            ler("tocar 8000 --reserva 64").unwrap().comando,
+            Comando::Tocar(tocar::Pedido {
+                destino: Destino::AltoFalante,
+                milissegundos: 8000,
+                hertz: 440,
+                volume: 100,
+                reserva: 64,
+                ambiente: false,
+            })
+        );
+        assert!(ler("tocar --reserva 256").is_err());
+        assert!(ler("haptica --reserva 64").is_err());
         assert!(ler("luz 0 0 255 --ambiente").is_err());
     }
 

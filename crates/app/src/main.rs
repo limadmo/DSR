@@ -32,6 +32,7 @@ mod controle_virtual;
 mod demonstracao;
 mod desenho;
 mod dualsense;
+mod envio_de_som;
 mod gatilhos;
 mod guardados;
 mod icones;
