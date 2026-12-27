@@ -19,18 +19,22 @@
 //!   (usado em [`crate::som_do_pc`]).
 //! - [`controle_virtual`]: o controle virtual para os jogos (usado em
 //!   [`crate::controle_virtual`]).
-//! - [`TEM_SOM_DO_PC`] e [`TEM_MEDIDOR_DE_VOZ`]: se a interface mostra esses
-//!   recursos.
+//! - [`monitores`]: ler e trocar os monitores, o HDR e a saída de som (usado
+//!   em [`crate::monitores`]).
+//! - [`TEM_SOM_DO_PC`], [`TEM_MEDIDOR_DE_VOZ`] e [`TEM_MONITORES`]: se a
+//!   interface mostra esses recursos.
 //! - [`preparar_o_laco_do_residente`]: o que o laço de eventos do processo
 //!   sem janela precisa em cada sistema (usado em [`crate::residente`]).
+//! - [`tirar_a_sombra`]: a janela do aviso sem o contorno que o sistema põe
+//!   (usado em [`crate::interface::aviso`]).
 //!
 //! Os arquivos:
 //!
 //! - `windows/`: um arquivo por assunto.
 //! - `linux.rs` e `macos.rs`: o que é só de cada um.
 //! - `linux_e_macos.rs`: o que os dois fazem do mesmo jeito (a entrada de
-//!   começar com o sistema num arquivo, e os substitutos do som do PC e do
-//!   controle virtual). No Windows ele entra só nos testes, para o compilador
+//!   começar com o sistema num arquivo, e os substitutos do som do PC, do
+//!   controle virtual e dos monitores). No Windows ele entra só nos testes, para o compilador
 //!   daqui conferir os tipos.
 
 #[cfg(not(any(windows, target_os = "macos")))]
@@ -51,8 +55,8 @@ use macos as deste;
 use windows as deste;
 
 pub use deste::{
-    APIS_DE_VIDEO, TEM_MEDIDOR_DE_VOZ, TEM_SOM_DO_PC, controle_virtual, inicio,
-    preparar_o_laco_do_residente, som_do_pc,
+    APIS_DE_VIDEO, TEM_MEDIDOR_DE_VOZ, TEM_MONITORES, TEM_SOM_DO_PC, controle_virtual, inicio,
+    monitores, preparar_o_laco_do_residente, som_do_pc, tirar_a_sombra,
 };
 
 /// O que os testes de mais de um sistema usam.

@@ -32,11 +32,12 @@ use ds_nucleo::entrada::{Entrada, TAMANHO_USB, interpretar};
 use crate::controle_virtual::Situacao as SituacaoDoVirtual;
 use crate::guardados::Guardados;
 use crate::idioma::{com, t};
+use crate::monitores::mensagens::{DaTela, Situacao};
 use crate::sensores::{Leitura, Movimento};
 use crate::servico::{Aparelho, Conexao, Estado, Mudanca, SituacaoDoSom};
 
 /// Versão do canal. Muda quando uma mensagem muda de formato.
-pub const VERSAO: u16 = 1;
+pub const VERSAO: u16 = 2;
 /// Maior corpo aceito num quadro. As mensagens de verdade têm poucos
 /// kilobytes; um tamanho acima disso é sinal de fluxo estragado.
 const MAIOR_QUADRO: usize = 64 * 1024;
@@ -59,6 +60,9 @@ pub enum ParaAInterface {
     /// Problema ao gravar os ajustes, ou `None` quando a gravação voltou a
     /// dar certo.
     AvisoDosAjustes(Option<String>),
+    /// Os monitores, as cenas e a cena de agora. Vem logo depois do
+    /// [`ParaAInterface::Ola`] e a cada mudança, onde há o que trocar.
+    Monitores(Box<Situacao>),
     /// Trazer a janela para a frente: pediram o aplicativo de novo.
     Mostrar,
     /// Fechar a janela: o aplicativo está encerrando.
@@ -103,7 +107,7 @@ pub struct Escolhido {
 }
 
 /// O que a interface diz ao residente.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ParaOResidente {
     /// Tudo o que a pessoa escolheu, como está agora na tela. O residente
     /// aplica no controle e guarda.
@@ -127,6 +131,8 @@ pub enum ParaOResidente {
     /// A janela está à vista (`true`) ou minimizada (`false`). Minimizada,
     /// as teclas do controle não valem um aviso.
     AVista(bool),
+    /// Um pedido da tela dos monitores.
+    Monitores(DaTela),
     /// Encerrar o aplicativo inteiro, e não só a janela.
     Encerrar,
 }
@@ -219,6 +225,7 @@ const ESTADO: u8 = 2;
 const AVISO_DOS_AJUSTES: u8 = 3;
 const MOSTRAR: u8 = 4;
 const FECHAR: u8 = 5;
+const MONITORES: u8 = 6;
 
 // Primeiro byte de cada mensagem da interface.
 const APLICAR: u8 = 1;
@@ -227,6 +234,7 @@ const ZERAR_SENSORES: u8 = 3;
 const QUADRO: u8 = 4;
 const A_VISTA: u8 = 5;
 const ENCERRAR: u8 = 6;
+const DOS_MONITORES: u8 = 7;
 
 impl ParaAInterface {
     /// O corpo do quadro desta mensagem.
@@ -254,6 +262,10 @@ impl ParaAInterface {
             Self::AvisoDosAjustes(aviso) => {
                 e.u8(AVISO_DOS_AJUSTES);
                 e.texto_opcional(aviso.as_deref());
+            }
+            Self::Monitores(situacao) => {
+                e.u8(MONITORES);
+                situacao.escrever(&mut e);
             }
             Self::Mostrar => e.u8(MOSTRAR),
             Self::Fechar => e.u8(FECHAR),
@@ -293,6 +305,7 @@ impl ParaAInterface {
                 estado: Box::new(l.estado()?),
             },
             AVISO_DOS_AJUSTES => Self::AvisoDosAjustes(l.texto_opcional()?),
+            MONITORES => Self::Monitores(Box::new(Situacao::ler(&mut l)?)),
             MOSTRAR => Self::Mostrar,
             FECHAR => Self::Fechar,
             outro => return Err(Erro::Desconhecida(outro)),
@@ -330,6 +343,10 @@ impl ParaOResidente {
                 e.u8(A_VISTA);
                 e.booleano(*a_vista);
             }
+            Self::Monitores(pedido) => {
+                e.u8(DOS_MONITORES);
+                pedido.escrever(&mut e);
+            }
             Self::Encerrar => e.u8(ENCERRAR),
         }
         e.0
@@ -362,6 +379,7 @@ impl ParaOResidente {
             ZERAR_SENSORES => Self::ZerarSensores,
             QUADRO => Self::Quadro,
             A_VISTA => Self::AVista(l.booleano()?),
+            DOS_MONITORES => Self::Monitores(DaTela::ler(&mut l)?),
             ENCERRAR => Self::Encerrar,
             outro => return Err(Erro::Desconhecida(outro)),
         };
@@ -372,22 +390,27 @@ impl ParaOResidente {
 
 /// Monta o corpo de uma mensagem, campo a campo.
 #[derive(Default)]
-struct Escritor(Vec<u8>);
+pub(crate) struct Escritor(Vec<u8>);
 
 impl Escritor {
-    fn u8(&mut self, valor: u8) {
+    /// O corpo, pronto.
+    pub(crate) fn corpo(self) -> Vec<u8> {
+        self.0
+    }
+
+    pub(crate) fn u8(&mut self, valor: u8) {
         self.0.push(valor);
     }
 
-    fn booleano(&mut self, valor: bool) {
+    pub(crate) fn booleano(&mut self, valor: bool) {
         self.u8(u8::from(valor));
     }
 
-    fn u16(&mut self, valor: u16) {
+    pub(crate) fn u16(&mut self, valor: u16) {
         self.0.extend_from_slice(&valor.to_le_bytes());
     }
 
-    fn u32(&mut self, valor: u32) {
+    pub(crate) fn u32(&mut self, valor: u32) {
         self.0.extend_from_slice(&valor.to_le_bytes());
     }
 
@@ -397,7 +420,7 @@ impl Escritor {
 
     /// Texto com o tamanho na frente. O que passar de 65 535 bytes é cortado
     /// num limite de letra; nenhum texto do aplicativo chega perto disso.
-    fn texto(&mut self, texto: &str) {
+    pub(crate) fn texto(&mut self, texto: &str) {
         let mut fim = texto.len().min(usize::from(u16::MAX));
         while !texto.is_char_boundary(fim) {
             fim -= 1;
@@ -407,7 +430,7 @@ impl Escritor {
         self.0.extend_from_slice(texto.as_bytes());
     }
 
-    fn texto_opcional(&mut self, texto: Option<&str>) {
+    pub(crate) fn texto_opcional(&mut self, texto: Option<&str>) {
         self.booleano(texto.is_some());
         if let Some(texto) = texto {
             self.texto(texto);
@@ -495,20 +518,24 @@ impl Escritor {
 }
 
 /// Lê o corpo de uma mensagem, campo a campo, na ordem do [`Escritor`].
-struct Leitor<'a>(&'a [u8]);
+pub(crate) struct Leitor<'a>(&'a [u8]);
 
 impl<'a> Leitor<'a> {
+    pub(crate) const fn de(corpo: &'a [u8]) -> Self {
+        Self(corpo)
+    }
+
     fn bytes<const N: usize>(&mut self) -> Result<[u8; N], Erro> {
         let (inicio, resto) = self.0.split_first_chunk::<N>().ok_or(Erro::Curta)?;
         self.0 = resto;
         Ok(*inicio)
     }
 
-    fn u8(&mut self) -> Result<u8, Erro> {
+    pub(crate) fn u8(&mut self) -> Result<u8, Erro> {
         self.bytes::<1>().map(|[valor]| valor)
     }
 
-    fn booleano(&mut self) -> Result<bool, Erro> {
+    pub(crate) fn booleano(&mut self) -> Result<bool, Erro> {
         match self.u8()? {
             0 => Ok(false),
             1 => Ok(true),
@@ -516,11 +543,11 @@ impl<'a> Leitor<'a> {
         }
     }
 
-    fn u16(&mut self) -> Result<u16, Erro> {
+    pub(crate) fn u16(&mut self) -> Result<u16, Erro> {
         self.bytes().map(u16::from_le_bytes)
     }
 
-    fn u32(&mut self) -> Result<u32, Erro> {
+    pub(crate) fn u32(&mut self) -> Result<u32, Erro> {
         self.bytes().map(u32::from_le_bytes)
     }
 
@@ -528,14 +555,14 @@ impl<'a> Leitor<'a> {
         self.bytes().map(f32::from_le_bytes)
     }
 
-    fn texto(&mut self) -> Result<&'a str, Erro> {
+    pub(crate) fn texto(&mut self) -> Result<&'a str, Erro> {
         let tamanho = usize::from(self.u16()?);
         let (texto, resto) = self.0.split_at_checked(tamanho).ok_or(Erro::Curta)?;
         self.0 = resto;
         std::str::from_utf8(texto).map_err(|_| Erro::Invalida("texto"))
     }
 
-    fn texto_opcional(&mut self) -> Result<Option<String>, Erro> {
+    pub(crate) fn texto_opcional(&mut self) -> Result<Option<String>, Erro> {
         if self.booleano()? {
             Ok(Some(self.texto()?.to_owned()))
         } else {
@@ -635,7 +662,7 @@ impl<'a> Leitor<'a> {
     }
 
     /// A mensagem acabou junto com o corpo.
-    fn fim(&self) -> Result<(), Erro> {
+    pub(crate) fn fim(&self) -> Result<(), Erro> {
         if self.0.is_empty() {
             Ok(())
         } else {
@@ -649,6 +676,8 @@ mod testes {
     use super::*;
     use crate::controle_virtual::ParaJogos;
     use crate::demonstracao;
+    use crate::monitores::mensagens::NaPergunta;
+    use crate::monitores::mensagens::testes::situacao;
     use crate::tema::Tema;
 
     /// Um estado com todos os campos preenchidos e fora do padrão.
@@ -718,6 +747,7 @@ mod testes {
             })),
             ParaAInterface::AvisoDosAjustes(None),
             ParaAInterface::AvisoDosAjustes(Some("disco cheio".to_owned())),
+            ParaAInterface::Monitores(Box::new(situacao())),
             ParaAInterface::Mostrar,
             ParaAInterface::Fechar,
         ];
@@ -755,6 +785,13 @@ mod testes {
             ParaOResidente::Quadro,
             ParaOResidente::AVista(true),
             ParaOResidente::AVista(false),
+            ParaOResidente::Monitores(DaTela::Ir(3)),
+            ParaOResidente::Monitores(DaTela::Guardar(situacao().cenas)),
+            ParaOResidente::Monitores(DaTela::Olhar(true)),
+            ParaOResidente::Monitores(DaTela::NaPergunta(NaPergunta::Voltar)),
+            ParaOResidente::Monitores(DaTela::NaPergunta(NaPergunta::Escolher)),
+            ParaOResidente::Monitores(DaTela::NaPergunta(NaPergunta::Focar(false))),
+            ParaOResidente::Monitores(DaTela::NaPergunta(NaPergunta::Focar(true))),
             ParaOResidente::Encerrar,
         ]
     }
@@ -866,7 +903,7 @@ mod testes {
         let mut leitura = fluxo.as_slice();
         for mensagem in &mensagens {
             let corpo = ler(&mut leitura).expect("ler").expect("quadro");
-            assert_eq!(ParaOResidente::de_bytes(&corpo), Ok(*mensagem));
+            assert_eq!(ParaOResidente::de_bytes(&corpo), Ok(mensagem.clone()));
         }
         // No fim do fluxo, entre dois quadros: o outro lado fechou.
         assert!(ler(&mut leitura).expect("fim limpo").is_none());

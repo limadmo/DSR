@@ -11,7 +11,12 @@
 //!   quando pedem, com o argumento [`residente::MODO_INTERFACE`], e ela
 //!   termina quando a janela fecha.
 //!
-//! Os dois conversam pelo [`canal`]. Abrir o aplicativo de novo traz a janela
+//! Dois processos curtos aparecem na troca de monitor pelo controle
+//! ([`monitores`]): o aviso por cima do jogo, com o argumento
+//! [`monitores::avisos::MODO_AVISO`], e o que devolve a imagem se o residente
+//! cair no meio, com [`monitores::volta::MODO_VOLTA`].
+//!
+//! Os dois primeiros conversam pelo [`canal`]. Abrir o aplicativo de novo traz a janela
 //! da cópia que já está rodando, e `--sair` encerra essa cópia.
 //!
 //! O código é um só para Windows, Linux e macOS; o que cada sistema faz do seu
@@ -36,6 +41,7 @@ mod inicio;
 mod instancia;
 mod interface;
 mod luz;
+mod monitores;
 mod ponteiro;
 mod preferencias;
 mod residente;
@@ -53,7 +59,7 @@ use std::time::{Duration, Instant};
 use bandeja::Pedido;
 use canal::Ola;
 use idioma::{com, t};
-use interface::Ligacao;
+use interface::{Aplicativo, Ligacao, NaJanela};
 
 /// Quantas vezes procurar a cópia que tem a porta antes de desistir dela.
 const TENTATIVAS_DE_AVISAR: u32 = 3;
@@ -65,7 +71,16 @@ fn main() -> ExitCode {
     let argumentos: Vec<String> = std::env::args().skip(1).collect();
     // Antes de qualquer texto: o idioma vale para o processo inteiro.
     idioma::escolher(&argumentos);
-    let resultado = if argumentos.iter().any(|a| a == residente::MODO_INTERFACE) {
+    if argumentos.iter().any(|a| a == monitores::volta::MODO_VOLTA) {
+        devolver_os_monitores();
+        return ExitCode::SUCCESS;
+    }
+    let resultado = if argumentos
+        .iter()
+        .any(|a| a == monitores::avisos::MODO_AVISO)
+    {
+        interface::aviso::abrir()
+    } else if argumentos.iter().any(|a| a == residente::MODO_INTERFACE) {
         abrir_a_interface(&argumentos)
     } else {
         ficar_residente(&argumentos)
@@ -76,6 +91,17 @@ fn main() -> ExitCode {
             eprintln!("dsr: {erro}");
             ExitCode::FAILURE
         }
+    }
+}
+
+/// O processo que espera o residente e, se ele cair no meio de uma troca de
+/// monitor, põe a imagem de volta.
+fn devolver_os_monitores() {
+    if let (Ok(pasta), Some(mut maquina)) = (
+        inicio::pasta_de_configuracao(),
+        sistema::monitores::maquina(),
+    ) {
+        monitores::volta::esperar(&pasta, maquina.as_mut(), std::io::stdin());
     }
 }
 
@@ -124,27 +150,41 @@ fn ficar_residente(argumentos: &[String]) -> Result<(), String> {
 /// O processo da janela, aberto pelo residente.
 fn abrir_a_interface(argumentos: &[String]) -> Result<(), String> {
     let mut ligacao = Some(Ligacao::com_o_residente()?);
-    // A janela tenta primeiro só com a API de vídeo do sistema; se a placa
-    // não atender por ela, abre de novo com o padrão do eframe.
-    let mut resultado = Ok(());
-    for tentativa in video::tentativas() {
-        resultado = abrir(argumentos, &mut ligacao, &tentativa);
-        if !video::vale_outra(&tentativa, &resultado) {
-            break;
+    let mut aplicativo = None;
+    loop {
+        // A janela tenta primeiro só com a API de vídeo do sistema; se a placa
+        // não atender por ela, abre de novo com o padrão do eframe.
+        let mut resultado = Ok(());
+        for tentativa in video::tentativas() {
+            resultado = abrir(argumentos, &mut ligacao, &mut aplicativo, &tentativa);
+            if !video::vale_outra(&tentativa, &resultado) {
+                break;
+            }
+        }
+        resultado.map_err(|e| com(t().erro_janela_nao_abriu, &[&e]))?;
+        // A imagem mudou de monitor: a janela fechou só para se refazer.
+        if aplicativo
+            .as_ref()
+            .and_then(Aplicativo::refazendo)
+            .is_none()
+        {
+            return Ok(());
         }
     }
-    resultado.map_err(|e| com(t().erro_janela_nao_abriu, &[&e]))
 }
 
-/// Abre a janela e a mantém até ela fechar.
+/// Abre a janela e a mantém até ela fechar. O aplicativo fica em `aplicativo`,
+/// e o que já estiver lá passa para a janela nova.
 fn abrir(
     argumentos: &[String],
     ligacao: &mut Option<(Ligacao, Ola)>,
+    aplicativo: &mut Option<Aplicativo>,
     tentativa: &video::Tentativa,
 ) -> eframe::Result {
+    let lugar = aplicativo.as_ref().and_then(Aplicativo::refazendo);
     let opcoes = eframe::NativeOptions {
-        viewport: interface::janela(),
-        centered: true,
+        viewport: interface::janela(lugar.as_ref()),
+        centered: !lugar.is_some_and(|lugar| lugar.sabido()),
         wgpu_options: tentativa.configuracao.clone(),
         ..Default::default()
     };
@@ -155,10 +195,13 @@ fn abrir(
             tentativa.conferir(cc)?;
             // A ligação só passa adiante depois que a placa de vídeo serviu:
             // numa segunda tentativa ela ainda está aqui.
-            let (ligacao, ola) = ligacao.take().ok_or(t().erro_ligacao_usada)?;
-            Ok(Box::new(interface::Aplicativo::novo(
-                cc, argumentos, ligacao, ola,
-            )))
+            let novo = if let Some(antigo) = aplicativo.take() {
+                antigo.em_outra_janela(cc, argumentos)
+            } else {
+                let (ligacao, ola) = ligacao.take().ok_or(t().erro_ligacao_usada)?;
+                Aplicativo::novo(cc, argumentos, ligacao, ola)
+            };
+            Ok(Box::new(NaJanela(aplicativo.insert(novo))))
         }),
     )
 }

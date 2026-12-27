@@ -54,7 +54,10 @@ impl Teclas {
     /// Lê as teclas de navegação. Uma diagonal do direcional não anda para
     /// lado nenhum: não dá para saber qual dos dois a pessoa quis.
     const fn de(entrada: &Entrada) -> Self {
+        // Com L1 e R1 presos, o direcional é o gesto da troca de monitor.
+        let gesto = entrada.botoes.l1() && entrada.botoes.r1();
         let direcao = match entrada.direcional {
+            _ if gesto => None,
             Direcional::Cima => Some(Direcao::Cima),
             Direcional::Baixo => Some(Direcao::Baixo),
             Direcional::Esquerda => Some(Direcao::Esquerda),

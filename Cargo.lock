@@ -913,6 +913,7 @@ version = "0.1.0"
 dependencies = [
  "cpal",
  "ds-hid",
+ "ds-monitores",
  "ds-nucleo",
  "ds-usbip",
  "ds-virtual",
@@ -931,6 +932,15 @@ version = "0.1.0"
 dependencies = [
  "ds-nucleo",
  "hidapi",
+]
+
+[[package]]
+name = "ds-monitores"
+version = "0.1.0"
+dependencies = [
+ "windows 0.62.2",
+ "windows-core 0.62.2",
+ "windows-registry",
 ]
 
 [[package]]

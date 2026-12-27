@@ -6,15 +6,17 @@ Mudança de 21/12/2026, pedida pelo dono no teste com o controle: a faixa do alt
 
 Organização final de 21/12/2026, pedida pelo dono depois de testar duas outras no mesmo dia (uma lista única com tudo, e quatro menus no Início, que ele achou vazia): uma barra na esquerda com todas as telas, simples, no espírito do modo de tela grande das lojas de jogos.
 
-- A barra tem Início; Controle (Luz, Gatilhos, Som, Touchpad, Testar, que junta as teclas, a vibração e o movimento); Jogos; Aplicativo (Aparência, Sistema, Sobre).
+- A barra tem Início; Controle (Luz, Gatilhos, Som, Touchpad, Testar, que junta as teclas, a vibração e o movimento); Jogos (Jogos e, no Windows, Telas e som); Aplicativo (Aparência, Sistema, Sobre).
 - A tela aparece à direita quando o foco pousa no item. ✕ ou a seta para a direita entram nela; ○ volta para a barra, e ○ na barra vai ao Início.
 - Nenhuma tela leva a outra. O Início mostra o controle parado, com L2 e R2 em barra, e um resumo do que está valendo.
-- O Menu rápido (□) fica com mouse, microfone e janela. Os botões da janela também ficam em Sistema.
+- O Menu rápido (□) fica com mouse, microfone, as cenas de Telas e som e janela. Os botões da janela também ficam em Sistema.
 - Sistema começa pela escolha do idioma: Automático, que segue o sistema, e cada idioma do aplicativo, com o nome escrito nele mesmo (issue 62). Os protótipos desta pasta estão só em português.
+
+Telas e som (dono, 26/12/2026): as cenas em cartões, com o desenho dos monitores, e embaixo o que a cena escolhida guarda. O foco escolhe a cena e ✕ no cartão troca para ela; ajustar só guarda. A saída de som sai da lista do Windows, e cada cena guarda a sua. O nome da aba é "Telas e som" ("Displays & sound" em inglês), e "cena" é o nome de cada combinação salva. O aviso por cima do jogo usa sempre as cores escuras: a faixa do gesto no pé da tela, a pergunta dos 15 segundos no meio e o recado no alto. Na pergunta, o foco nasce em "Voltar agora" e fica lá até a pessoa mexer nele: ✕ aperta o botão em foco e ○ sempre volta (dono, 27/12/2026). O botão em foco leva a cor, o anel e o ✕. Quando a imagem muda de monitor, de resolução ou de HDR, a janela aberta se refaz sozinha no mesmo lugar, com a mesma tela e o mesmo foco; atrás de outro programa, ela só faz isso quando volta a ter o foco.
 
 Teclado na tela: saiu de vez do projeto (dono, 21/12/2026, no teste no Windows). O aplicativo não tem essa tela, e o protótipo dela também saiu do repositório.
 
-Padrão para voltar aos ajustes de fábrica (dono, 21/12/2026): toda tela de ajuste que tem um padrão mostra o botão "Restaurar o padrão" no alto, à direita do título, apagado enquanto a tela já está no padrão. Vale hoje para Luz e Gatilhos. Nada de botão com outro nome ou em outro lugar para a mesma coisa.
+Padrão para voltar aos ajustes de fábrica (dono, 21/12/2026): toda tela de ajuste que tem um padrão mostra o botão "Restaurar o padrão" no alto, à direita do título, apagado enquanto a tela já está no padrão. Vale hoje para Luz, Gatilhos e Telas e som; nesta última ele pede confirmação, porque apaga as cenas criadas. Nada de botão com outro nome ou em outro lugar para a mesma coisa.
 
 No protótipo a barra aparece em todas as telas; a troca de tela ao pousar o foco e os textos de dentro de algumas telas ainda são os da versão anterior.
 

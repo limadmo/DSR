@@ -26,9 +26,13 @@
 //! segue o controle ao vivo cai para 10 quadros por segundo
 //! ([`desenho::animar_ao_vivo`]).
 
+pub mod aviso;
+mod cena;
 mod ligacao;
+mod monitores;
 mod navegacao;
 mod paginas;
+mod refazer;
 
 use std::cell::Cell;
 use std::sync::Arc;
@@ -52,11 +56,13 @@ use crate::sensores;
 use crate::servico::{
     Audio, Conexao, Desejado, Estado, Mudanca, nome_do_transporte, teclas_mudaram,
 };
+use crate::sistema::TEM_MONITORES;
 use crate::tema::{self, Tema};
 
 pub use ligacao::Ligacao;
 use ligacao::Recado;
 use navegacao::{Comando, Direcao};
+pub use refazer::{Lugar, NaJanela};
 
 /// Menor margem do conteúdo das páginas. A da direita fica dentro da
 /// rolagem, e a barra fina de rolagem é desenhada sobre ela.
@@ -138,8 +144,16 @@ const TAMANHO_DA_JANELA: egui::Vec2 = egui::vec2(1040.0, 720.0);
 /// Menor tamanho que a janela aceita, em pontos.
 const MENOR_JANELA: egui::Vec2 = egui::vec2(760.0, 520.0);
 
-/// Como criar a janela.
-pub fn janela() -> egui::ViewportBuilder {
+/// Como criar a janela. Com `lugar`, onde estava a que ela substitui.
+pub fn janela(lugar: Option<&Lugar>) -> egui::ViewportBuilder {
+    let nova = nova_janela();
+    match lugar {
+        Some(lugar) => lugar.aplicar(nova),
+        None => nova,
+    }
+}
+
+fn nova_janela() -> egui::ViewportBuilder {
     egui::ViewportBuilder::default()
         .with_title("DSR")
         .with_app_id("dsr")
@@ -161,6 +175,8 @@ enum Pagina {
     Atalhos,
     /// O que os jogos reconhecem.
     Jogar,
+    /// As cenas de monitor: imagem, som e HDR (cartão DIE-229).
+    Monitores,
     /// Testar teclas, vibração e movimento, com um controle só na tela
     /// (dono, 21/12/2026, issue 56: antes o movimento tinha tela própria).
     Controle,
@@ -174,10 +190,11 @@ enum Pagina {
 }
 
 impl Pagina {
-    const TODAS: [Self; 11] = [
+    const TODAS: [Self; 12] = [
         Self::Inicio,
         Self::Atalhos,
         Self::Jogar,
+        Self::Monitores,
         Self::Controle,
         Self::Luz,
         Self::Gatilhos,
@@ -202,7 +219,14 @@ impl Pagina {
                 Self::Controle,
             ],
         ),
-        (Some(|t| t.grupo_jogos), &[Self::Jogar]),
+        (
+            Some(|t| t.grupo_jogos),
+            if TEM_MONITORES {
+                &[Self::Jogar, Self::Monitores]
+            } else {
+                &[Self::Jogar]
+            },
+        ),
         (
             Some(|t| t.grupo_aplicativo),
             &[Self::Temas, Self::Configuracoes, Self::Sobre],
@@ -217,6 +241,7 @@ impl Pagina {
             Self::Gatilhos => Icone::Gatilhos,
             Self::Atalhos | Self::Touchpad => Icone::Touchpad,
             Self::Audio => Icone::Audio,
+            Self::Monitores => Icone::Monitores,
             Self::Temas => Icone::Temas,
             Self::Configuracoes => Icone::Configuracoes,
             Self::Sobre => Icone::Sobre,
@@ -234,6 +259,7 @@ impl Pagina {
             Self::Inicio => t.tela_inicio,
             Self::Atalhos => t.tela_atalhos,
             Self::Jogar => t.tela_jogar,
+            Self::Monitores => t.tela_monitores,
             Self::Controle => t.tela_controle,
             Self::Luz => t.tela_luz,
             Self::Gatilhos => t.tela_gatilhos,
@@ -382,6 +408,10 @@ pub struct Aplicativo {
     /// Quando se olhou se a Steam estava aberta (relógio da interface), e a
     /// resposta.
     steam_aberta: (f64, bool),
+    /// As cenas de monitor.
+    monitores: monitores::Monitores,
+    /// Onde a imagem está, para refazer a janela quando ela muda.
+    imagem: refazer::Imagem,
 }
 
 impl Aplicativo {
@@ -484,6 +514,8 @@ impl Aplicativo {
             quedas_com_o_medidor_vistas: ola.estado.quedas_com_o_medidor,
             aviso_do_medidor: false,
             steam_aberta: (f64::NEG_INFINITY, false),
+            monitores: monitores::Monitores::default(),
+            imagem: refazer::Imagem::default(),
         }
     }
 
@@ -1324,10 +1356,12 @@ impl eframe::App for Aplicativo {
             match recado {
                 Recado::Mostrar => Self::mostrar_janela(ctx),
                 Recado::AvisoDosAjustes(aviso) => self.aviso_dos_ajustes = aviso,
+                Recado::Monitores(situacao) => self.receber_os_monitores(situacao),
                 // O residente está encerrando, ou sumiu: ele não precisa
                 // saber que a janela fecha.
                 Recado::Fechar => {
                     self.fechando = true;
+                    self.imagem.desistir();
                     ctx.send_viewport_cmd(ViewportCommand::Close);
                     ctx.request_repaint();
                 }
@@ -1345,6 +1379,7 @@ impl eframe::App for Aplicativo {
                 self.ligacao.enviar(ParaOResidente::Encerrar);
             }
         }
+        self.refazer_se_a_imagem_mudou(ctx);
         self.navegar(ctx);
         // O direcional apertado repete: o quadro da repetição não depende de
         // o serviço avisar.
@@ -1376,6 +1411,7 @@ impl eframe::App for Aplicativo {
         // precisam acordá-la, e o residente fica sabendo.
         let minimizada = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
         self.ligacao.avisar_a_vista(!minimizada);
+        self.avisar_se_olha_os_monitores(!minimizada);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -1462,6 +1498,7 @@ impl eframe::App for Aplicativo {
                             Pagina::Inicio => self.pagina_inicio(ui, &estado),
                             Pagina::Atalhos => self.pagina_atalhos(ui, &estado),
                             Pagina::Jogar => self.pagina_jogar(ui, &estado),
+                            Pagina::Monitores => self.pagina_monitores(ui),
                             Pagina::Controle => self.pagina_controle(ui, &estado),
                             Pagina::Luz => self.pagina_luz(ui, &estado),
                             Pagina::Gatilhos => self.pagina_gatilhos(ui, &estado),
@@ -1510,10 +1547,13 @@ impl eframe::App for Aplicativo {
         // O controle de mentira da demonstração aperta as teclas sozinho: ele
         // não navega, senão a janela andaria sem ninguém pedir.
         let imaginario = matches!(&estado.conexao, Conexao::Conectado(a) if a.imaginario);
+        // Com a pergunta da troca de monitor aberta, as teclas são dela.
+        let respondendo = self.monitores.respondendo(estado.entrada.as_ref());
+        self.teclado_na_pergunta(&mut entrada.events);
         let comandos = self.leitor.comandos(
             estado.entrada.as_ref(),
             agora,
-            entrada.focused && !imaginario,
+            entrada.focused && !imaginario && !respondendo,
         );
         for comando in comandos {
             let tecla = match comando {
@@ -1664,12 +1704,14 @@ mod testes {
                 .flat_map(|(_, telas)| telas.iter())
                 .filter(|tela| **tela == pagina)
                 .count();
-            // O Menu rápido abre com □, por cima de qualquer tela.
-            assert_eq!(
-                quantas,
-                usize::from(pagina != Pagina::Atalhos),
-                "{pagina:?}"
-            );
+            // O Menu rápido abre com □, por cima de qualquer tela, e a troca
+            // de monitor não existe em todo sistema.
+            let na_barra = match pagina {
+                Pagina::Atalhos => false,
+                Pagina::Monitores => TEM_MONITORES,
+                _ => true,
+            };
+            assert_eq!(quantas, usize::from(na_barra), "{pagina:?}");
         }
     }
 

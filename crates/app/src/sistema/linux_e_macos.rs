@@ -1,7 +1,8 @@
 //! O que o Linux e o macOS fazem do mesmo jeito, usado pelos dois sem
 //! duplicar: a entrada de começar com o sistema num arquivo ([`arquivo`]) e
-//! os substitutos do som do PC ([`som_do_pc`]) e do controle virtual
-//! ([`controle_virtual`]), que ainda não existem nesses sistemas.
+//! os substitutos do som do PC ([`som_do_pc`]), do controle virtual
+//! ([`controle_virtual`]) e dos monitores ([`monitores`]), que ainda não existem
+//! nesses sistemas.
 //!
 //! No Windows este arquivo entra só nos testes: é Rust puro, sem crate de
 //! sistema, e assim o compilador daqui confere os tipos e roda os testes da
@@ -368,5 +369,15 @@ mod testes {
             arquivo::desligar(&lugar).expect("desligar de novo");
             assert_eq!(arquivo::ligado(&lugar), Ok(false));
         }
+    }
+}
+
+/// Os monitores: ainda não há o que trocar fora do Windows.
+pub mod monitores {
+    use crate::monitores::troca::Maquina;
+
+    /// Nunca há.
+    pub fn maquina() -> Option<Box<dyn Maquina>> {
+        None
     }
 }
