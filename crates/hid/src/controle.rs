@@ -13,8 +13,9 @@
 
 use std::ffi::CString;
 use std::fmt;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex, TryLockError};
+use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -222,9 +223,12 @@ fn buffer_de_configuracao(id: u8, tamanho: usize) -> Vec<u8> {
     buffer
 }
 
-/// Próxima sequência de saída do Bluetooth, de 0 a 15.
-fn proxima_sequencia(sequencia: u8) -> u8 {
-    sequencia.wrapping_add(1) % 16
+/// A sequência de agora na saída do Bluetooth, de 0 a 15, e avança a
+/// guardada. O estado e o som saem por acessos diferentes e dividem a mesma
+/// contagem.
+fn tomar_sequencia(sequencia: &AtomicU8) -> u8 {
+    // 256 é múltiplo de 16: a volta do contador não quebra a contagem.
+    sequencia.fetch_add(1, Ordering::Relaxed) % 16
 }
 
 /// O que fazer com um relatório de entrada já passado pelo núcleo.
@@ -310,12 +314,23 @@ impl Hid {
             .api
             .open_path(&encontrado.caminho)
             .map_err(|e| Erro::Abrir(e.to_string()))?;
+        // O som tem um acesso só dele ([`CanalDeSom`]). Sem ele o controle
+        // funciona; só o som não sai.
+        let sequencia_de_saida = Arc::new(AtomicU8::new(0));
+        let canal_de_som = (encontrado.transporte == Transporte::Bluetooth)
+            .then(|| self.api.open_path(&encontrado.caminho).ok())
+            .flatten()
+            .map(|dispositivo| CanalDeSom {
+                dispositivo: Arc::new(Mutex::new(dispositivo)),
+                sequencia: Arc::clone(&sequencia_de_saida),
+            });
         let mut controle = Controle {
             dispositivo: Arc::new(Mutex::new(dispositivo)),
+            canal_de_som,
             transporte: encontrado.transporte,
             id_do_produto: encontrado.id_do_produto,
             calibracao: None,
-            sequencia_de_saida: 0,
+            sequencia_de_saida,
             ultima_recalibracao: None,
             liberacao_pendente: false,
             ultimo_estado: [0; TAMANHO_DO_ULTIMO_ESTADO],
@@ -338,15 +353,69 @@ impl Hid {
     }
 }
 
+/// O caminho do som até o controle, pelo Bluetooth.
+///
+/// É um segundo acesso ao mesmo aparelho. O Bluetooth faz pausas, e uma
+/// escrita às vezes fica presa por 50 a 100 ms: com o som num acesso à
+/// parte, a leitura do controle não espera por ela.
+#[derive(Clone)]
+pub struct CanalDeSom {
+    dispositivo: Arc<Mutex<HidDevice>>,
+    sequencia: Arc<AtomicU8>,
+}
+
+impl CanalDeSom {
+    /// Manda um quadro de som comprimido (relatório 0x36 de
+    /// [`ds_nucleo::som`]), com um quadro de háptica, que pode ser de
+    /// silêncio. Espera a escrita terminar.
+    /// Com `microfone`, o relatório mantém o microfone ligado
+    /// ([`ds_nucleo::microfone`]).
+    ///
+    /// A sequência é a dos outros relatórios de saída. O `contador` é de quem
+    /// chama e avança de um em um a cada quadro.
+    ///
+    /// # Errors
+    ///
+    /// [`Erro::Desconectado`] quando a escrita falha.
+    pub fn enviar(
+        &self,
+        contador: u8,
+        haptica: &Quadro,
+        destino: Destino,
+        quadro: &[u8; som::BYTES_DO_QUADRO],
+        microfone: bool,
+    ) -> Result<(), Erro> {
+        let dispositivo = self
+            .dispositivo
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let relatorio = som::relatorio(
+            tomar_sequencia(&self.sequencia),
+            contador,
+            haptica,
+            destino,
+            quadro,
+            microfone,
+            som::RESERVA,
+        );
+        dispositivo
+            .write(&relatorio)
+            .map(|_| ())
+            .map_err(|e| Erro::Desconectado(format!("a escrita do som falhou: {e}")))
+    }
+}
+
 /// Controle aberto e preparado.
 pub struct Controle {
     /// O aparelho, dividido com a thread que lê relatórios de configuração.
     dispositivo: Arc<Mutex<HidDevice>>,
+    /// O acesso do som, só no Bluetooth.
+    canal_de_som: Option<CanalDeSom>,
     transporte: Transporte,
     id_do_produto: u16,
     calibracao: Option<Calibracao>,
-    /// Próxima sequência de saída no Bluetooth, de 0 a 15.
-    sequencia_de_saida: u8,
+    /// Contagem da saída no Bluetooth ([`tomar_sequencia`]).
+    sequencia_de_saida: Arc<AtomicU8>,
     /// Quando foi a última tentativa de sair do modo reduzido em `ler`.
     ultima_recalibracao: Option<Instant>,
     /// A liberação da barra de luz foi enviada sem a calibração lida antes:
@@ -456,8 +525,7 @@ impl Controle {
         let resultado = match self.transporte {
             Transporte::Usb => dispositivo.write(&saida.para_usb()),
             Transporte::Bluetooth => {
-                let sequencia = self.sequencia_de_saida;
-                self.sequencia_de_saida = proxima_sequencia(sequencia);
+                let sequencia = tomar_sequencia(&self.sequencia_de_saida);
                 dispositivo.write(&saida.para_bluetooth(sequencia))
             }
         };
@@ -466,45 +534,21 @@ impl Controle {
             .map_err(|e| Erro::Desconectado(format!("a escrita falhou: {e}")))
     }
 
-    /// Manda um quadro de som comprimido (relatório 0x36 de
-    /// [`ds_nucleo::som`]), com a háptica em silêncio. Só vale pelo Bluetooth.
-    /// Com `microfone`, o relatório mantém o microfone ligado
-    /// ([`ds_nucleo::microfone`]).
-    ///
-    /// A sequência é a dos outros relatórios de saída, que este tipo já
-    /// cuida. O `contador` é de quem chama e avança de um em um a cada quadro.
+    /// O acesso para mandar som, que pode ir para outra thread.
     ///
     /// # Errors
     ///
     /// [`Erro::Protocolo`] pelo cabo, onde o som é áudio comum do sistema;
-    /// [`Erro::Desconectado`] quando a escrita falha.
-    pub fn enviar_som(
-        &mut self,
-        contador: u8,
-        destino: Destino,
-        quadro: &[u8; som::BYTES_DO_QUADRO],
-        microfone: bool,
-    ) -> Result<(), Erro> {
+    /// [`Erro::Abrir`] se o sistema não deixou abrir o segundo acesso.
+    pub fn canal_de_som(&self) -> Result<CanalDeSom, Erro> {
         if self.transporte != Transporte::Bluetooth {
             return Err(Erro::Protocolo(
                 "o som comprimido só vale pelo Bluetooth".to_owned(),
             ));
         }
-        let dispositivo = travar(&self.dispositivo)?;
-        let sequencia = self.sequencia_de_saida;
-        self.sequencia_de_saida = proxima_sequencia(sequencia);
-        let relatorio = som::relatorio(
-            sequencia,
-            contador,
-            &Quadro::silencio(),
-            destino,
-            quadro,
-            microfone,
-        );
-        dispositivo
-            .write(&relatorio)
-            .map(|_| ())
-            .map_err(|e| Erro::Desconectado(format!("a escrita do som falhou: {e}")))
+        self.canal_de_som
+            .clone()
+            .ok_or_else(|| Erro::Abrir("o sistema recusou o acesso para o som".to_owned()))
     }
 
     /// O último relatório de estado lido, como chegou do controle. Vazio
@@ -537,8 +581,7 @@ impl Controle {
         let resultado = match self.transporte {
             Transporte::Usb => dispositivo.write(&saida::usb_da_parte_comum(comum)),
             Transporte::Bluetooth => {
-                let sequencia = self.sequencia_de_saida;
-                self.sequencia_de_saida = proxima_sequencia(sequencia);
+                let sequencia = tomar_sequencia(&self.sequencia_de_saida);
                 dispositivo.write(&saida::bluetooth_da_parte_comum(comum, sequencia))
             }
         };
@@ -779,16 +822,10 @@ mod testes {
     }
 
     #[test]
-    fn sequencia_vai_de_0_a_15() {
-        let mut s = 0;
-        let mut vistas = Vec::new();
-        for _ in 0..17 {
-            vistas.push(s);
-            s = proxima_sequencia(s);
-        }
-        assert_eq!(vistas[..16], (0..16).collect::<Vec<u8>>()[..]);
-        assert_eq!(vistas[16], 0);
-        assert_eq!(proxima_sequencia(255), 0);
+    fn a_sequencia_vai_de_0_a_15_e_segue_na_volta_do_contador() {
+        let sequencia = AtomicU8::new(250);
+        let tomadas: Vec<u8> = (0..12).map(|_| tomar_sequencia(&sequencia)).collect();
+        assert_eq!(tomadas, [10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5]);
     }
 
     #[test]

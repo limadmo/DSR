@@ -146,9 +146,8 @@ pub mod som_do_pc {
     use std::time::Instant;
 
     use ds_nucleo::microfone::BYTES_DO_PACOTE;
-    use ds_nucleo::som::BYTES_DO_QUADRO;
 
-    use crate::som_do_pc::Parada;
+    use crate::som_do_pc::{CANAIS_DO_JOGO, Parada, Pronto};
 
     /// Fora do Windows o fluxo de som ainda não existe: nunca abre.
     pub struct Transmissao;
@@ -168,6 +167,12 @@ pub mod som_do_pc {
             false
         }
 
+        /// O som do jogo não tem para onde ir.
+        pub fn por_do_jogo(&mut self, _amostras: &[[i16; CANAIS_DO_JOGO]], _ganho: f32) {}
+
+        /// Nunca há som do jogo.
+        pub fn sem_jogo(&mut self) {}
+
         /// Nunca há som.
         pub fn tocando(&self) -> bool {
             false
@@ -183,7 +188,7 @@ pub mod som_do_pc {
             _agora: Instant,
             _volume: u8,
             _continuo: bool,
-        ) -> Result<Option<(u8, [u8; BYTES_DO_QUADRO])>, Parada> {
+        ) -> Result<Option<Pronto>, Parada> {
             Ok(None)
         }
 
@@ -192,7 +197,7 @@ pub mod som_do_pc {
         /// # Errors
         ///
         /// Sempre.
-        pub fn silencio(&mut self) -> Result<(u8, [u8; BYTES_DO_QUADRO]), Parada> {
+        pub fn silencio(&mut self) -> Result<Pronto, Parada> {
             Err(Parada::Falha(crate::idioma::t().sem_som.to_owned()))
         }
     }
@@ -293,14 +298,19 @@ fn comum_que_so_o_windows_usa() {
     use crate::controle_virtual::{
         Escondidos, Painel, Situacao, do_bluetooth, porta_da_saida, recurso_para_usb,
     };
-    use crate::som_do_pc::{Fila, Parada, QUADROS_ATE_DORMIR, Ritmo, ganho, pico};
-    let _ = (Fila::nova, Fila::acordar, Fila::tirar);
-    let _ = |fila: &mut Fila| fila.por(std::iter::empty());
+    use crate::som_do_pc::{
+        CANAIS_DO_JOGO, Fila, Parada, QUADROS_ATE_DORMIR, Ritmo, TAXA_DO_JOGO, amostras_do_jogo,
+        ganho, haptica_do_jogo, misturar, pico,
+    };
+    let _ = (Fila::<1>::nova, Fila::<1>::acordar, Fila::<1>::tirar);
+    let _ = Fila::<CANAIS_DO_JOGO>::tirar_com_margem;
+    let _ = |fila: &mut Fila<CANAIS_DO_JOGO>| fila.por(amostras_do_jogo(&[], 0.0));
+    let _ = (TAXA_DO_JOGO, haptica_do_jogo, misturar);
     let _ = (
         Ritmo::comecar,
         Ritmo::na_hora,
         ganho,
-        pico,
+        |quadro: &[[f32; 1]]| pico(quadro),
         QUADROS_ATE_DORMIR,
     );
     let _ = Parada::Reabrir;

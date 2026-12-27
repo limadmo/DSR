@@ -39,6 +39,16 @@
 //! quadro a cada 10,667 ms. Quem manda som gravado precisa reamostrar 512
 //! amostras em 480 a cada quadro, senão o som sai mais grave e os quadros se
 //! acumulam.
+//!
+//! # Reserva
+//!
+//! O controle guarda um pouco de som antes de tocar, para atravessar as
+//! pausas do Bluetooth. O tamanho dessa reserva vai em cada relatório
+//! ([`RESERVA`]). Conferido de ouvido em 27/12/2026, no mesmo controle e na
+//! mesma ligação, que parava 20 ms ou mais umas dez vezes por segundo: um tom
+//! de 15 segundos saiu liso com a reserva em 255 e picotado com 64. No ensaio
+//! com 64, os cinco bytes antes do contador foram a 64, como um jogo manda;
+//! se só o último deles já basta, não foi conferido.
 
 use crate::crc::{SEMENTE_SAIDA, crc32_com_semente};
 use crate::haptica::{BYTES_POR_QUADRO, CABECALHO_DA_HAPTICA, CONTROLE_SEM_CONTADOR, Quadro};
@@ -61,6 +71,9 @@ pub const CANAIS: usize = 2;
 pub const AMOSTRAS_POR_QUADRO: usize = 480;
 /// Taxa de bits do codificador Opus, constante.
 pub const BITS_POR_SEGUNDO: i32 = 160_000;
+/// Reserva de som pedida ao controle: a maior. A unidade não é conhecida; uma
+/// reserva menor deve atrasar menos o som e atravessa menos pausas da ligação.
+pub const RESERVA: u8 = 0xFF;
 
 const INICIO_DO_CONTROLE: usize = 2;
 const CONTADOR: usize = INICIO_DO_CONTROLE + CONTROLE_SEM_CONTADOR.len();
@@ -72,6 +85,8 @@ const INICIO_DO_CRC: usize = TAMANHO - 4;
 
 /// Bit do cabeçalho de um sub-pacote que diz que vem um byte de tamanho.
 const COM_TAMANHO: u8 = 0x80;
+/// Onde fica a reserva de som, no sub-pacote de controle.
+const LUGAR_DA_RESERVA: usize = CONTADOR - 1;
 /// Onde fica a máscara do sub-pacote de controle.
 const MASCARA_DO_CONTROLE: usize = INICIO_DO_CONTROLE + 2;
 /// Bit da máscara que liga o microfone ([`crate::microfone`]).
@@ -112,6 +127,9 @@ impl Destino {
 ///
 /// Com `microfone`, o relatório leva o bit que mantém o microfone ligado
 /// ([`crate::microfone`]); sem ele, o microfone desliga.
+///
+/// A `reserva` é quanto som o controle guarda antes de tocar; use
+/// [`RESERVA`].
 #[must_use]
 pub fn relatorio(
     sequencia: u8,
@@ -120,6 +138,7 @@ pub fn relatorio(
     destino: Destino,
     som: &[u8; BYTES_DO_QUADRO],
     microfone: bool,
+    reserva: u8,
 ) -> [u8; TAMANHO] {
     let mut r = [0u8; TAMANHO];
     r[0] = ID_DO_RELATORIO;
@@ -128,6 +147,7 @@ pub fn relatorio(
     if microfone {
         r[MASCARA_DO_CONTROLE] |= MASCARA_MICROFONE;
     }
+    r[LUGAR_DA_RESERVA] = reserva;
     r[CONTADOR] = contador;
     r[INICIO_DA_HAPTICA] = CABECALHO_DA_HAPTICA;
     r[INICIO_DA_HAPTICA + 1] = BYTES_POR_QUADRO as u8;
@@ -151,10 +171,12 @@ pub struct Fluxo {
     sequencia: u8,
     contador: u8,
     microfone: bool,
+    reserva: u8,
 }
 
 impl Fluxo {
-    /// Fluxo no começo: sequência e contador em zero, microfone desligado.
+    /// Fluxo no começo: sequência e contador em zero, microfone desligado e a
+    /// [`RESERVA`] de sempre.
     #[must_use]
     pub const fn novo(destino: Destino) -> Self {
         Self {
@@ -162,7 +184,14 @@ impl Fluxo {
             sequencia: 0,
             contador: 0,
             microfone: false,
+            reserva: RESERVA,
         }
+    }
+
+    /// Pede outra reserva de som ao controle, no lugar de [`RESERVA`].
+    #[must_use]
+    pub const fn com_reserva(self, reserva: u8) -> Self {
+        Self { reserva, ..self }
     }
 
     /// Liga ou desliga o microfone nos próximos relatórios
@@ -185,6 +214,7 @@ impl Fluxo {
             self.destino,
             som,
             self.microfone,
+            self.reserva,
         );
         self.sequencia = self.sequencia.wrapping_add(1) & 0x0F;
         self.contador = self.contador.wrapping_add(1);
@@ -224,6 +254,7 @@ mod testes {
             Destino::AltoFalante,
             &som_de_teste(),
             false,
+            RESERVA,
         );
         assert_eq!(r.len(), 398);
         assert_eq!(r[0], 0x36);
@@ -248,7 +279,15 @@ mod testes {
         }
         let quadro = Quadro::novo(amostras);
         let de_haptica = haptica::relatorio(5, 9, &quadro);
-        let de_som = relatorio(5, 9, &quadro, Destino::Fone, &som_de_teste(), false);
+        let de_som = relatorio(
+            5,
+            9,
+            &quadro,
+            Destino::Fone,
+            &som_de_teste(),
+            false,
+            RESERVA,
+        );
         // Tudo igual do byte 1 até o fim do quadro de háptica.
         assert_eq!(de_som[1..77], de_haptica[1..77]);
     }
@@ -256,7 +295,15 @@ mod testes {
     #[test]
     fn cada_destino_tem_o_seu_cabecalho() {
         let cabecalho = |destino| {
-            relatorio(0, 0, &Quadro::silencio(), destino, &som_de_teste(), false)[INICIO_DO_SOM]
+            relatorio(
+                0,
+                0,
+                &Quadro::silencio(),
+                destino,
+                &som_de_teste(),
+                false,
+                RESERVA,
+            )[INICIO_DO_SOM]
         };
         assert_eq!(cabecalho(Destino::AltoFalante), 0x93);
         assert_eq!(cabecalho(Destino::FoneEAltoFalante), 0x95);
@@ -266,8 +313,24 @@ mod testes {
     #[test]
     fn o_microfone_muda_so_a_mascara_e_o_crc() {
         let som = som_de_teste();
-        let sem = relatorio(3, 7, &Quadro::silencio(), Destino::AltoFalante, &som, false);
-        let com = relatorio(3, 7, &Quadro::silencio(), Destino::AltoFalante, &som, true);
+        let sem = relatorio(
+            3,
+            7,
+            &Quadro::silencio(),
+            Destino::AltoFalante,
+            &som,
+            false,
+            RESERVA,
+        );
+        let com = relatorio(
+            3,
+            7,
+            &Quadro::silencio(),
+            Destino::AltoFalante,
+            &som,
+            true,
+            RESERVA,
+        );
         // Como mandado ao controle real em 10/12/2026.
         assert_eq!(com[2..5], [0x91, 0x07, 0xFF]);
         assert_eq!(sem[2..5], [0x91, 0x07, 0xFE]);
@@ -295,5 +358,20 @@ mod testes {
             assert_eq!(r[1], ((n % 16) as u8) << 4);
             assert_eq!(r[CONTADOR], (n % 256) as u8);
         }
+    }
+
+    #[test]
+    fn a_reserva_muda_um_byte_so_e_o_crc() {
+        let monta = |reserva| {
+            Fluxo::novo(Destino::AltoFalante)
+                .com_reserva(reserva)
+                .proximo(&Quadro::silencio(), &som_de_teste())
+        };
+        let (grande, pequena) = (monta(RESERVA), monta(64));
+        assert_eq!(pequena[2..11], [0x91, 7, 0xFE, 0, 0, 0, 0, 64, 0]);
+        let diferentes = (0..INICIO_DO_CRC).filter(|i| grande[*i] != pequena[*i]);
+        assert!(diferentes.eq([LUGAR_DA_RESERVA]));
+        let crc = crc32_com_semente(SEMENTE_SAIDA, &pequena[..INICIO_DO_CRC]);
+        assert_eq!(pequena[INICIO_DO_CRC..], crc.to_le_bytes());
     }
 }

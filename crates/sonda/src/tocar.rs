@@ -68,6 +68,8 @@ pub(crate) struct Pedido {
     pub(crate) hertz: u64,
     /// Volume pedido ao controle.
     pub(crate) volume: u8,
+    /// Reserva de som pedida ao controle ([`ds_nucleo::som::RESERVA`]).
+    pub(crate) reserva: u8,
     /// Toca o som ambiente no lugar do tom.
     pub(crate) ambiente: bool,
 }
@@ -220,6 +222,7 @@ pub(crate) fn executar(indice: Option<usize>, pedido: Pedido) -> Result<(), Falh
         milissegundos,
         hertz,
         volume,
+        reserva,
         ambiente,
     } = pedido;
     let mut controle = dispositivo::abrir(indice)?;
@@ -244,7 +247,7 @@ pub(crate) fn executar(indice: Option<usize>, pedido: Pedido) -> Result<(), Falh
         format!("tom de {hertz} Hz")
     };
     println!(
-        "tocar: {destino:?} (sub-pacote 0x{:02X}), {o_que}, volume {volume}, {quadros_de_tom} quadros de {por_quadro} amostras ({milissegundos} ms), um a cada {:.3} ms; Opus {}",
+        "tocar: {destino:?} (sub-pacote 0x{:02X}), {o_que}, volume {volume}, reserva {reserva}, {quadros_de_tom} quadros de {por_quadro} amostras ({milissegundos} ms), um a cada {:.3} ms; Opus {}",
         destino.sub_pacote(),
         periodo.as_secs_f64() * 1000.0,
         opus::version()
@@ -254,7 +257,7 @@ pub(crate) fn executar(indice: Option<usize>, pedido: Pedido) -> Result<(), Falh
     let mut som_ambiente = ambiente.then(|| Ambiente::novo(quadros_de_tom * por_quadro));
     let silencio = [0i16; VALORES_POR_QUADRO];
     let haptica = Quadro::silencio();
-    let mut fluxo = Fluxo::novo(destino);
+    let mut fluxo = Fluxo::novo(destino).com_reserva(reserva);
     let inicio = Instant::now();
     let mut maior_atraso = Duration::ZERO;
     let mut atrasados = 0u64;
