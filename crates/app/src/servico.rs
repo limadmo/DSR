@@ -36,7 +36,7 @@ use crate::idioma::{com, t};
 use crate::luz::{EfeitoDeLuz, Luz};
 use crate::ponteiro::Ponteiro;
 use crate::sensores::{Inclinacao, Leitura, Movimento};
-use crate::som_do_pc::{self, Escuta, Parada, Transmissao};
+use crate::som_do_pc::{self, CANAIS_DO_JOGO, Escuta, Parada, Transmissao, ganho_do_jogo};
 
 /// Intervalo entre procuras quando não há controle.
 const INTERVALO_DA_PROCURA: Duration = Duration::from_secs(1);
@@ -484,8 +484,12 @@ struct Trabalho {
     instante_da_leitura: Option<u64>,
     /// O botão de mudo estava apertado na leitura anterior.
     mudo_apertado: bool,
-    /// O som do PC indo para o controle, enquanto a chave está ligada.
+    /// O som indo para o controle: o do PC, enquanto a chave está ligada, e o
+    /// do jogo, enquanto ele usa a placa de som do controle virtual.
     som: Option<Transmissao>,
+    /// O som do jogo entre o controle virtual e a transmissão. Fica guardado
+    /// para não pedir memória a cada volta.
+    som_do_jogo: Vec<[i16; CANAIS_DO_JOGO]>,
     /// Depois de uma falha, quando tentar abrir o som de novo.
     proxima_abertura_do_som: Instant,
     /// Quadros que ainda saem sem o bit do microfone depois que o medidor
@@ -544,6 +548,7 @@ impl Trabalho {
             instante_da_leitura: None,
             mudo_apertado: false,
             som: None,
+            som_do_jogo: Vec::new(),
             proxima_abertura_do_som: agora,
             quadros_para_desligar_o_microfone: 0,
             escuta: None,
@@ -999,14 +1004,26 @@ impl Trabalho {
         trocou
     }
 
-    /// Mantém o fluxo de som ao controle: abre quando o som do PC ou o
-    /// medidor de voz pede, manda os quadros que já estão na hora e fecha
-    /// quando ninguém mais pede.
+    /// O painel do DualSense de cabo virtual, enquanto o jogo mantém a placa
+    /// de som dele aberta.
+    fn jogo_com_som(&self) -> Option<ds_virtual::dualsense::Painel> {
+        match self.controle_virtual.as_ref().map(Virtual::painel) {
+            Some(PainelVirtual::DualSense(p)) if p.som_aberto() => Some(p.clone()),
+            _ => None,
+        }
+    }
+
+    /// Mantém o fluxo de som ao controle: abre quando o som do PC, o som de um
+    /// jogo ou o medidor de voz pede, manda os quadros que já estão na hora e
+    /// fecha quando ninguém mais pede.
     fn cuidar_do_som(&mut self, controle: &mut Controle) {
         let pedido = self.desejado.som_do_pc;
         let microfone = self.desejado.medidor_de_voz;
         let continuo = microfone || self.quadros_para_desligar_o_microfone > 0;
-        if controle.transporte() != Transporte::Bluetooth || !(pedido.ligado || continuo) {
+        let jogo = self.jogo_com_som();
+        if controle.transporte() != Transporte::Bluetooth
+            || !(pedido.ligado || continuo || jogo.is_some())
+        {
             self.parar_o_som();
             return;
         }
@@ -1031,13 +1048,28 @@ impl Trabalho {
                 }
             }
         }
+        if let Some(som) = self.som.as_mut() {
+            if let Some(jogo) = &jogo {
+                self.som_do_jogo.clear();
+                jogo.tirar_som(&mut self.som_do_jogo);
+                som.por_do_jogo(&self.som_do_jogo, ganho_do_jogo(jogo.volume_do_som()));
+            } else {
+                som.sem_jogo();
+            }
+        }
         for _ in 0..QUADROS_DE_SOM_POR_VOLTA {
             let Some(som) = self.som.as_mut() else {
                 break;
             };
             let enviado = match som.proximo_quadro(Instant::now(), pedido.volume, continuo) {
-                Ok(Some((contador, quadro))) => controle
-                    .enviar_som(contador, Destino::AltoFalante, &quadro, microfone)
+                Ok(Some(q)) => controle
+                    .enviar_som(
+                        q.contador,
+                        &q.haptica,
+                        Destino::AltoFalante,
+                        &q.som,
+                        microfone,
+                    )
                     .map_err(|e| Parada::Falha(e.to_string())),
                 Ok(None) => break,
                 Err(parada) => Err(parada),
@@ -1199,8 +1231,14 @@ impl Trabalho {
                 && let Some(som) = self.som.as_mut()
             {
                 for _ in 0..QUADROS_PARA_DESLIGAR_O_MICROFONE {
-                    if let Ok((contador, quadro)) = som.silencio() {
-                        let _ = controle.enviar_som(contador, Destino::AltoFalante, &quadro, false);
+                    if let Ok(q) = som.silencio() {
+                        let _ = controle.enviar_som(
+                            q.contador,
+                            &q.haptica,
+                            Destino::AltoFalante,
+                            &q.som,
+                            false,
+                        );
                     }
                     thread::sleep(Duration::from_nanos(NANOSSEGUNDOS_POR_QUADRO));
                 }

@@ -467,7 +467,8 @@ impl Controle {
     }
 
     /// Manda um quadro de som comprimido (relatório 0x36 de
-    /// [`ds_nucleo::som`]), com a háptica em silêncio. Só vale pelo Bluetooth.
+    /// [`ds_nucleo::som`]), com um quadro de
+    /// háptica, que pode ser de silêncio. Só vale pelo Bluetooth.
     /// Com `microfone`, o relatório mantém o microfone ligado
     /// ([`ds_nucleo::microfone`]).
     ///
@@ -481,6 +482,7 @@ impl Controle {
     pub fn enviar_som(
         &mut self,
         contador: u8,
+        haptica: &Quadro,
         destino: Destino,
         quadro: &[u8; som::BYTES_DO_QUADRO],
         microfone: bool,
@@ -496,10 +498,11 @@ impl Controle {
         let relatorio = som::relatorio(
             sequencia,
             contador,
-            &Quadro::silencio(),
+            haptica,
             destino,
             quadro,
             microfone,
+            som::RESERVA,
         );
         dispositivo
             .write(&relatorio)

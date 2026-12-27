@@ -1,4 +1,4 @@
-//! Som do PC no alto-falante do controle e medidor da voz do microfone, no
+//! Som do PC e dos jogos no controle e medidor da voz do microfone, no
 //! Windows: a captura da saída de som padrão (loopback) pelo cpal, que não
 //! pede nenhuma instalação, a compressão e a descompressão pelo Opus, e a
 //! Steam aberta lida no registro.
@@ -15,6 +15,7 @@ use cpal::{
 };
 use opus::{Application, Bitrate, Channels, Decoder, Encoder};
 
+use ds_nucleo::haptica::Quadro as QuadroDeHaptica;
 use ds_nucleo::microfone::{
     AMOSTRAS_POR_PACOTE, AMOSTRAS_POR_SEGUNDO as VOZ_POR_SEGUNDO, BYTES_DO_PACOTE,
 };
@@ -25,7 +26,9 @@ use ds_nucleo::som::{
 
 use crate::idioma::{com, t};
 use crate::som_do_pc::{
-    Fila, LIMIAR_DE_SILENCIO, Parada, QUADROS_ADIANTADOS, QUADROS_ATE_DORMIR, Ritmo, ganho, pico,
+    CANAIS_DO_JOGO, Fila, LIMIAR_DE_SILENCIO, Parada, Pronto, QUADROS_ADIANTADOS,
+    QUADROS_ATE_DORMIR, Ritmo, TAXA_DO_JOGO, amostras_do_jogo, ganho, haptica_do_jogo, misturar,
+    pico,
 };
 
 /// Prazo para o sistema abrir a captura.
@@ -48,7 +51,7 @@ fn saida_padrao() -> Option<(Device, String)> {
 struct Captura {
     /// Enquanto existir, o sistema segue entregando amostras.
     _fluxo: cpal::Stream,
-    fila: Arc<Mutex<Fila>>,
+    fila: Arc<Mutex<Fila<1>>>,
     /// Problema avisado pelo sistema depois de aberta, que pede fechar.
     erro: Arc<Mutex<Option<Parada>>>,
     /// Identificação da saída captada.
@@ -87,7 +90,7 @@ impl Captura {
 fn abrir_em<T>(
     dispositivo: &Device,
     config: StreamConfig,
-    fila: &Arc<Mutex<Fila>>,
+    fila: &Arc<Mutex<Fila<1>>>,
     erro: &Arc<Mutex<Option<Parada>>>,
 ) -> Result<cpal::Stream, String>
 where
@@ -103,7 +106,7 @@ where
             move |dados: &[T], _: &InputCallbackInfo| {
                 let mono = dados.chunks_exact(canais).map(|bloco| {
                     let soma: f32 = bloco.iter().take(2).map(|a| f32::from_sample(*a)).sum();
-                    soma / canais.min(2) as f32
+                    [soma / canais.min(2) as f32]
                 });
                 travar(&fila).por(mono);
             },
@@ -147,6 +150,9 @@ fn codificador() -> Result<Encoder, String> {
 pub struct Transmissao {
     /// A saída de som padrão do Windows, se o som do PC foi pedido.
     captura: Option<Captura>,
+    /// O som que o jogo manda ao DualSense de cabo virtual, enquanto o jogo
+    /// mantém a placa de som dele aberta.
+    jogo: Option<Fila<CANAIS_DO_JOGO>>,
     codificador: Encoder,
     ritmo: Ritmo,
     /// Contador do próximo quadro.
@@ -174,6 +180,7 @@ impl Transmissao {
             } else {
                 None
             },
+            jogo: None,
             codificador: codificador()?,
             ritmo: Ritmo::comecar(agora),
             contador: 0,
@@ -189,13 +196,26 @@ impl Transmissao {
         self.captura.is_some()
     }
 
+    /// Põe na fila o som que o jogo mandou. O `ganho` é o volume da placa de
+    /// som virtual.
+    pub fn por_do_jogo(&mut self, amostras: &[[i16; CANAIS_DO_JOGO]], ganho: f32) {
+        self.jogo
+            .get_or_insert_with(|| Fila::nova(TAXA_DO_JOGO))
+            .por(amostras_do_jogo(amostras, ganho));
+    }
+
+    /// O jogo fechou a placa de som virtual: esquece o que restou.
+    pub fn sem_jogo(&mut self) {
+        self.jogo = None;
+    }
+
     /// Há quadros sendo mandados agora.
     pub fn tocando(&self) -> bool {
         self.tocando
     }
 
-    /// O próximo quadro que já está na hora de mandar, com o contador
-    /// dele. `None` quando ainda não é hora ou quando o envio dorme. Com
+    /// O próximo quadro que já está na hora de mandar. O `volume` é o do som
+    /// do PC; o do jogo já veio aplicado ([`Self::por_do_jogo`]). `None` quando ainda não é hora ou quando o envio dorme. Com
     /// `continuo`, o envio nunca dorme: no silêncio, saem quadros de
     /// silêncio. Chame de novo até vir `None`.
     ///
@@ -208,14 +228,16 @@ impl Transmissao {
         agora: Instant,
         volume: u8,
         continuo: bool,
-    ) -> Result<Option<(u8, [u8; BYTES_DO_QUADRO])>, Parada> {
+    ) -> Result<Option<Pronto>, Parada> {
         self.conferir(agora)?;
         if !self.tocando {
-            let com_som = self
+            // As duas filas acordam: a que está em silêncio fica vazia.
+            let do_pc = self
                 .captura
                 .as_ref()
                 .is_some_and(|captura| travar(&captura.fila).acordar());
-            if !com_som && !continuo {
+            let do_jogo = self.jogo.as_mut().is_some_and(Fila::acordar);
+            if !(do_pc || do_jogo || continuo) {
                 return Ok(None);
             }
             self.tocando = true;
@@ -226,15 +248,19 @@ impl Transmissao {
         if !self.ritmo.na_hora(agora) {
             return Ok(None);
         }
-        let mut quadro = [0.0f32; AMOSTRAS_POR_QUADRO];
+        let mut pc = [[0.0f32]; AMOSTRAS_POR_QUADRO];
+        let mut jogo = [[0.0f32; CANAIS_DO_JOGO]; AMOSTRAS_POR_QUADRO];
         if self.adiantados > 0 {
             self.adiantados -= 1;
         } else {
             // Sem amostras bastantes, o quadro sai em silêncio.
             if let Some(captura) = &self.captura {
-                travar(&captura.fila).tirar(&mut quadro);
+                travar(&captura.fila).tirar(&mut pc);
             }
-            if pico(&quadro) > LIMIAR_DE_SILENCIO {
+            if let Some(fila) = &mut self.jogo {
+                fila.tirar_com_margem(&mut jogo);
+            }
+            if pico(&pc).max(pico(&jogo)) > LIMIAR_DE_SILENCIO {
                 self.quadros_em_silencio = 0;
             } else {
                 self.quadros_em_silencio += 1;
@@ -244,7 +270,8 @@ impl Transmissao {
                 return Ok(None);
             }
         }
-        self.quadro(&quadro, ganho(volume)).map(Some)
+        let som = misturar(&pc, ganho(volume), &jogo);
+        self.pronto(&som, haptica_do_jogo(&jogo)).map(Some)
     }
 
     /// Um quadro de silêncio fora do ritmo, para quem precisa mandar os
@@ -253,20 +280,24 @@ impl Transmissao {
     /// # Errors
     ///
     /// O Opus não comprimiu.
-    pub fn silencio(&mut self) -> Result<(u8, [u8; BYTES_DO_QUADRO]), Parada> {
-        self.quadro(&[0.0; AMOSTRAS_POR_QUADRO], 0.0)
+    pub fn silencio(&mut self) -> Result<Pronto, Parada> {
+        self.pronto(&[0.0; AMOSTRAS_POR_QUADRO], QuadroDeHaptica::silencio())
     }
 
-    /// Comprime o quadro e avança o contador.
-    fn quadro(
+    /// Comprime o som e avança o contador.
+    fn pronto(
         &mut self,
-        quadro: &[f32; AMOSTRAS_POR_QUADRO],
-        ganho: f32,
-    ) -> Result<(u8, [u8; BYTES_DO_QUADRO]), Parada> {
-        let som = self.comprimir(quadro, ganho)?;
+        som: &[f32; AMOSTRAS_POR_QUADRO],
+        haptica: QuadroDeHaptica,
+    ) -> Result<Pronto, Parada> {
+        let som = self.comprimir(som)?;
         let contador = self.contador;
         self.contador = contador.wrapping_add(1);
-        Ok((contador, som))
+        Ok(Pronto {
+            contador,
+            som,
+            haptica,
+        })
     }
 
     /// Confere o que o sistema avisou e, de tempos em tempos, se a saída
@@ -292,11 +323,10 @@ impl Transmissao {
     fn comprimir(
         &mut self,
         quadro: &[f32; AMOSTRAS_POR_QUADRO],
-        ganho: f32,
     ) -> Result<[u8; BYTES_DO_QUADRO], Parada> {
         let mut valores = [0i16; AMOSTRAS_POR_QUADRO * CANAIS];
         for (par, amostra) in valores.as_chunks_mut::<CANAIS>().0.iter_mut().zip(quadro) {
-            let valor = ((amostra * ganho).clamp(-1.0, 1.0) * f32::from(i16::MAX)) as i16;
+            let valor = (amostra.clamp(-1.0, 1.0) * f32::from(i16::MAX)) as i16;
             par.fill(valor);
         }
         let mut som = [0u8; BYTES_DO_QUADRO];
