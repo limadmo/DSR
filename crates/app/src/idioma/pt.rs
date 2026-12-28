@@ -260,6 +260,8 @@ pub const PT: Textos = Textos {
     o_jogo_ve: "O jogo vê",
     jogos_nota_real: "Muitos jogos só entendem controle de Xbox: se o jogo não reagir, escolha \
         Controle de Xbox.",
+    jogos_sem_os_botoes: "Pelo Bluetooth, muitos jogos não recebem os botões com o DSR aberto. \
+        Se o jogo não reagir, escolha DualSense de cabo ou Controle de Xbox na tela Jogos.",
     jogos_nota_xbox: "O botão PS vira o botão Xbox, também para a Game Bar.",
     jogos_nota_dualsense: "O som e a háptica que os jogos mandam ainda não chegam ao controle.",
     virtual_precisa: "O controle virtual precisa do usbip-win2 e do HidHide instalados, drivers \

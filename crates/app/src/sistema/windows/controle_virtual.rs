@@ -30,6 +30,11 @@ use crate::controle_virtual::{
 };
 use crate::idioma::{com, t};
 
+/// O Windows só entende o relatório simples (`0x01`) do DualSense pelo
+/// Bluetooth. Ler a calibração passa o controle para o completo (`0x31`), e
+/// ele só volta ao simples quando se religa: até lá, o jogo que usa o caminho
+/// comum do Windows vê um controle parado.
+pub const SO_ENTENDE_O_SIMPLES: bool = true;
 /// Não abre janela de console para as ferramentas.
 const SEM_JANELA: u32 = 0x0800_0000;
 /// Arquivo, na pasta de ajustes, com o que desfazer no HidHide.
