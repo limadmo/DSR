@@ -61,9 +61,121 @@ pub struct Paleta {
     pub miolo: Color32,
     /// Teclas paradas, campos e trilhos.
     pub tecla: Color32,
+    /// Acabamento de edição especial do controle desenhado. Sem ele, valem o
+    /// corpo e o miolo.
+    pub pele: Option<Pele>,
+}
+
+/// Acabamento de edição especial do controle desenhado.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Pele {
+    /// Cores do miolo, de cima para baixo: a altura, na grade do desenho do
+    /// controle, e a cor. Entre uma e outra, degradê.
+    pub miolo: [(f32, Color32); 5],
+    /// Analógicos e botão PS.
+    pub analogico: Color32,
+    /// Ombros e gatilhos.
+    pub ombro: Color32,
+    /// Direcional e botões de ação.
+    pub tecla: Color32,
+    /// Símbolos dos botões e setas do direcional, parados.
+    pub simbolo: Color32,
+    /// Folhas de palmeira em relevo.
+    pub relevo: bool,
+    /// Controle de duas cores. Sem ele, a casca é toda da cor do corpo.
+    pub lados: Option<Lados>,
+}
+
+/// Casca de duas cores: a metade direita é a cor do corpo.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Lados {
+    /// Metade esquerda da casca.
+    pub esquerdo: Color32,
+    /// Touchpad e costas do controle.
+    pub centro: Color32,
+}
+
+impl Pele {
+    /// Cor do miolo na altura `y` da grade do desenho.
+    pub fn miolo_em(&self, y: f32) -> Color32 {
+        let mut antes = self.miolo[0];
+        for depois in self.miolo {
+            if y <= depois.0 {
+                let vao = (depois.0 - antes.0).max(f32::EPSILON);
+                return antes
+                    .1
+                    .lerp_to_gamma(depois.1, ((y - antes.0) / vao).clamp(0.0, 1.0));
+            }
+            antes = depois;
+        }
+        antes.1
+    }
+}
+
+/// Cores da barra da esquerda.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Barra {
+    /// Fundo da barra.
+    pub fundo: Color32,
+    /// Texto do item aberto.
+    pub texto: Color32,
+    /// Texto dos outros itens e dos nomes dos grupos.
+    pub texto_fraco: Color32,
+    /// Marca do item aberto, nome do aplicativo e anel do foco.
+    pub marca: Color32,
+    /// Cor que tinge o fundo do item aberto.
+    pub realce: Color32,
 }
 
 impl Paleta {
+    /// Verde, âmbar ou vermelho de um aviso escrito. Em tema claro a cor
+    /// escurece, senão o texto some no branco.
+    pub fn em_texto(&self, cor: Color32) -> Color32 {
+        if self.escura {
+            cor
+        } else {
+            cor.lerp_to_gamma(Color32::BLACK, 0.48)
+        }
+    }
+
+    /// O destaque como cor de letra. Nos temas claros, um destaque claro
+    /// escurece para se ler no cartão branco.
+    pub fn destaque_em_texto(&self) -> Color32 {
+        if !self.escura && crate::dualsense::luminancia(self.destaque) > 0.4 {
+            self.destaque.lerp_to_gamma(Color32::BLACK, 0.25)
+        } else {
+            self.destaque
+        }
+    }
+
+    /// Cores da barra da esquerda. Num tema claro ela pode ser escura: aí o
+    /// texto dela é claro.
+    pub fn barra(&self) -> Barra {
+        let escura = crate::dualsense::luminancia(self.lateral) < 0.5;
+        let (texto, texto_fraco) = if escura && !self.escura {
+            (
+                Color32::from_rgb(0xFF, 0xFF, 0xFF),
+                Color32::from_rgb(0xD2, 0xD3, 0xD6),
+            )
+        } else {
+            (self.texto, self.texto_fraco)
+        };
+        // A translúcida deixa passar o fundo do sistema; a escura num tema
+        // claro ficaria lavada.
+        let opacidade = match (self.escura, escura) {
+            (true, _) => 0.82,
+            (false, false) => 0.9,
+            (false, true) => 1.0,
+        };
+        Barra {
+            fundo: self.lateral.gamma_multiply(opacidade),
+            texto,
+            texto_fraco,
+            marca: self.destaque,
+            realce: self.destaque,
+        }
+    }
+
     /// Clara e limpa, para o modo claro do sistema.
     pub const CLARA: Self = Self {
         escura: false,
@@ -80,6 +192,7 @@ impl Paleta {
         corpo: Color32::from_rgb(0xF5, 0xF6, 0xF9),
         miolo: Color32::from_rgb(0x1B, 0x1C, 0x21),
         tecla: Color32::from_rgb(0xE9, 0xED, 0xF4),
+        pele: None,
     };
 
     /// Escura e limpa, para o modo escuro do sistema.
@@ -98,6 +211,7 @@ impl Paleta {
         corpo: Color32::from_rgb(0x3A, 0x3D, 0x45),
         miolo: Color32::from_rgb(0x16, 0x17, 0x1B),
         tecla: Color32::from_rgb(0x2C, 0x32, 0x3E),
+        pele: None,
     };
 
     /// Inspirada no PS5: azul profundo, controle branco com miolo preto.
@@ -116,6 +230,7 @@ impl Paleta {
         corpo: Color32::from_rgb(0xF3, 0xF5, 0xFA),
         miolo: Color32::from_rgb(0x17, 0x18, 0x1D),
         tecla: Color32::from_rgb(0x1A, 0x28, 0x4D),
+        pele: None,
     };
 
     /// Inspirada no Xbox: carvão com verde.
@@ -134,6 +249,112 @@ impl Paleta {
         corpo: Color32::from_rgb(0x3A, 0x3E, 0x3A),
         miolo: Color32::from_rgb(0x15, 0x16, 0x15),
         tecla: Color32::from_rgb(0x2A, 0x30, 0x2A),
+        pele: None,
+    };
+
+    /// Inspirada no GTA 6, à noite: roxo e lilás fundos, com o rosa do céu do
+    /// jogo, com o controle como o DualSense preto da edição do jogo.
+    pub const GTA6: Self = Self {
+        escura: true,
+        fundo_topo: Color32::from_rgb(0x5B, 0x3A, 0x7A),
+        fundo_base: Color32::from_rgb(0x26, 0x16, 0x3D),
+        lateral: Color32::from_rgb(0x21, 0x13, 0x3A),
+        cartao: Color32::from_rgb(0x34, 0x20, 0x4F),
+        borda: Color32::from_rgb(0x57, 0x3D, 0x79),
+        texto: Color32::from_rgb(0xFF, 0xF5, 0xFB),
+        texto_fraco: Color32::from_rgb(0xCF, 0xB9, 0xEC),
+        destaque: Color32::from_rgb(0xFF, 0x8F, 0xC9),
+        destaque_2: Color32::from_rgb(0xFF, 0xB0, 0x8C),
+        sobre_destaque: Color32::from_rgb(0x2B, 0x12, 0x36),
+        corpo: Color32::from_rgb(0x29, 0x30, 0x2F),
+        miolo: Color32::from_rgb(0x1D, 0x26, 0x4D),
+        tecla: Color32::from_rgb(0x46, 0x30, 0x6A),
+        pele: Some(Pele {
+            miolo: [
+                (185.0, Color32::from_rgb(0x2A, 0x8F, 0xD8)),
+                (232.0, Color32::from_rgb(0x20, 0x30, 0x7E)),
+                (280.0, Color32::from_rgb(0x4D, 0x3A, 0x86)),
+                (330.0, Color32::from_rgb(0x64, 0x3F, 0x82)),
+                (445.0, Color32::from_rgb(0x5C, 0x35, 0x60)),
+            ],
+            analogico: Color32::from_rgb(0x2B, 0x2F, 0x37),
+            ombro: Color32::from_rgb(0x35, 0x39, 0x3B),
+            tecla: Color32::from_rgb(0x1C, 0x20, 0x22),
+            simbolo: Color32::from_rgb(0xE5, 0x8C, 0xCB),
+            relevo: true,
+            lados: None,
+        }),
+    };
+
+    /// Inspirada no GTA 6, ao amanhecer: céu lilás, rosa no horizonte e o
+    /// controle como o DualSense branco da edição do jogo.
+    pub const GTA6_CLARO: Self = Self {
+        escura: false,
+        fundo_topo: Color32::from_rgb(0xDC, 0xC8, 0xF7),
+        fundo_base: Color32::from_rgb(0xFF, 0xD9, 0xE8),
+        lateral: Color32::from_rgb(0xFB, 0xF5, 0xFF),
+        cartao: Color32::from_rgb(0xFF, 0xFF, 0xFF),
+        borda: Color32::from_rgb(0xE4, 0xD0, 0xF1),
+        texto: Color32::from_rgb(0x2E, 0x1A, 0x47),
+        texto_fraco: Color32::from_rgb(0x5F, 0x4A, 0x7E),
+        destaque: Color32::from_rgb(0xB8, 0x2E, 0x8E),
+        destaque_2: Color32::from_rgb(0xFF, 0xB4, 0x8F),
+        sobre_destaque: Color32::from_rgb(0xFF, 0xFF, 0xFF),
+        corpo: Color32::from_rgb(0xEE, 0xF0, 0xF5),
+        miolo: Color32::from_rgb(0x24, 0x42, 0x9A),
+        tecla: Color32::from_rgb(0xF0, 0xE4, 0xFA),
+        pele: Some(Pele {
+            miolo: [
+                (185.0, Color32::from_rgb(0x2A, 0x8F, 0xD8)),
+                (232.0, Color32::from_rgb(0x24, 0x42, 0x9A)),
+                (280.0, Color32::from_rgb(0x4F, 0x3F, 0x92)),
+                (330.0, Color32::from_rgb(0x6A, 0x45, 0x89)),
+                (445.0, Color32::from_rgb(0x61, 0x3C, 0x68)),
+            ],
+            analogico: Color32::from_rgb(0xE6, 0xEA, 0xF3),
+            ombro: Color32::from_rgb(0xE1, 0xE6, 0xF0),
+            tecla: Color32::from_rgb(0xDD, 0xE2, 0xEC),
+            simbolo: Color32::from_rgb(0xC4, 0x3C, 0x92),
+            relevo: true,
+            lados: None,
+        }),
+    };
+
+    /// Inspirada nos controles do Nintendo Switch: o vermelho coral nos
+    /// destaques, o azul de par, o grafite na barra da esquerda e fundo claro.
+    pub const NINTENDO: Self = Self {
+        escura: false,
+        fundo_topo: Color32::from_rgb(0xFA, 0xFA, 0xFB),
+        fundo_base: Color32::from_rgb(0xEC, 0xED, 0xF0),
+        lateral: Color32::from_rgb(0x32, 0x33, 0x35),
+        cartao: Color32::from_rgb(0xFF, 0xFF, 0xFF),
+        borda: Color32::from_rgb(0xDD, 0xDE, 0xE2),
+        texto: Color32::from_rgb(0x24, 0x25, 0x27),
+        texto_fraco: Color32::from_rgb(0x59, 0x5B, 0x60),
+        destaque: Color32::from_rgb(0xEB, 0x5D, 0x51),
+        destaque_2: Color32::from_rgb(0x4E, 0xBA, 0xDD),
+        sobre_destaque: Color32::from_rgb(0x1A, 0x1B, 0x1D),
+        corpo: Color32::from_rgb(0xEB, 0x5D, 0x51),
+        miolo: Color32::from_rgb(0x3A, 0x3B, 0x3D),
+        tecla: Color32::from_rgb(0xE8, 0xE9, 0xEC),
+        pele: Some(Pele {
+            miolo: [
+                (185.0, Color32::from_rgb(0x40, 0x41, 0x43)),
+                (232.0, Color32::from_rgb(0x3C, 0x3D, 0x3F)),
+                (280.0, Color32::from_rgb(0x38, 0x39, 0x3B)),
+                (330.0, Color32::from_rgb(0x34, 0x35, 0x37)),
+                (445.0, Color32::from_rgb(0x2D, 0x2E, 0x30)),
+            ],
+            analogico: Color32::from_rgb(0x24, 0x25, 0x27),
+            ombro: Color32::from_rgb(0x2B, 0x2C, 0x2E),
+            tecla: Color32::from_rgb(0x2B, 0x2C, 0x2E),
+            simbolo: Color32::from_rgb(0xDC, 0xDD, 0xE0),
+            relevo: false,
+            lados: Some(Lados {
+                esquerdo: Color32::from_rgb(0x4E, 0xBA, 0xDD),
+                centro: Color32::from_rgb(0x3A, 0x3B, 0x3D),
+            }),
+        }),
     };
 }
 
@@ -150,16 +371,25 @@ pub enum Tema {
     Ps5,
     /// Inspirado no Xbox.
     Xbox,
+    /// Inspirado no GTA 6, à noite.
+    Gta6,
+    /// Inspirado no GTA 6, ao amanhecer.
+    Gta6Claro,
+    /// Inspirado na Nintendo.
+    Nintendo,
 }
 
 impl Tema {
     /// Todos, na ordem da tela.
-    pub const TODOS: [Self; 5] = [
+    pub const TODOS: [Self; 8] = [
         Self::Sistema,
         Self::Claro,
         Self::Escuro,
         Self::Ps5,
         Self::Xbox,
+        Self::Gta6,
+        Self::Gta6Claro,
+        Self::Nintendo,
     ];
 
     /// Nome na tela.
@@ -175,6 +405,9 @@ impl Tema {
             Self::Escuro => t.tema_escuro,
             Self::Ps5 => t.tema_ps5,
             Self::Xbox => t.tema_xbox,
+            Self::Gta6 => t.tema_gta6,
+            Self::Gta6Claro => t.tema_gta6_claro,
+            Self::Nintendo => t.tema_nintendo,
         }
     }
 
@@ -187,6 +420,9 @@ impl Tema {
             Self::Escuro => t.tema_escuro_nota,
             Self::Ps5 => t.tema_ps5_nota,
             Self::Xbox => t.tema_xbox_nota,
+            Self::Gta6 => t.tema_gta6_nota,
+            Self::Gta6Claro => t.tema_gta6_claro_nota,
+            Self::Nintendo => t.tema_nintendo_nota,
         }
     }
 
@@ -198,6 +434,9 @@ impl Tema {
             Self::Escuro => (Paleta::CLARA, Paleta::ESCURA, ThemePreference::Dark),
             Self::Ps5 => (Paleta::CLARA, Paleta::PS5, ThemePreference::Dark),
             Self::Xbox => (Paleta::CLARA, Paleta::XBOX, ThemePreference::Dark),
+            Self::Gta6 => (Paleta::CLARA, Paleta::GTA6, ThemePreference::Dark),
+            Self::Gta6Claro => (Paleta::GTA6_CLARO, Paleta::ESCURA, ThemePreference::Light),
+            Self::Nintendo => (Paleta::NINTENDO, Paleta::ESCURA, ThemePreference::Light),
         }
     }
 
@@ -371,4 +610,63 @@ pub fn brilho(pintor: &Painter, centro: Pos2, raio: f32, cor: Color32, intensida
         malha.add_triangle(0, passo + 1, (passo + 1) % PASSOS + 1);
     }
     pintor.add(malha);
+}
+
+#[cfg(test)]
+pub(crate) mod testes {
+    use super::*;
+
+    /// Contraste entre duas cores opacas, de 1 a 21, pela conta da WCAG.
+    pub(crate) fn contraste(a: Color32, b: Color32) -> f32 {
+        let luz = |cor: Color32| {
+            let c = egui::Rgba::from(cor);
+            0.2126 * c.r() + 0.7152 * c.g() + 0.0722 * c.b() + 0.05
+        };
+        luz(a).max(luz(b)) / luz(a).min(luz(b))
+    }
+
+    #[test]
+    fn os_textos_se_leem_nos_temas_com_controle_proprio() {
+        let mut vistos = 0;
+        for tema in Tema::TODOS {
+            let p = tema.paleta(false);
+            if p.pele.is_none() {
+                continue;
+            }
+            vistos += 1;
+            let b = p.barra();
+            let mut pares = vec![
+                ("destaque", p.sobre_destaque, p.destaque),
+                ("item da barra", b.texto, p.lateral),
+                ("grupo da barra", b.texto_fraco, p.lateral),
+                ("destaque escrito", p.destaque_em_texto(), p.cartao),
+            ];
+            for fundo in [p.fundo_topo, p.fundo_base, p.cartao, p.tecla] {
+                pares.push(("texto", p.texto, fundo));
+                pares.push(("texto fraco", p.texto_fraco, fundo));
+            }
+            for sinal in [VERDE, AMBAR] {
+                pares.push(("aviso", p.em_texto(sinal), p.cartao));
+            }
+            // A marca é ícone e letra grande: o mínimo é menor.
+            let c = contraste(b.marca, p.lateral);
+            assert!(c >= 3.0, "{tema:?}, marca da barra: {c}");
+            for (nome, letra, fundo) in pares {
+                let c = contraste(letra, fundo);
+                assert!(c >= 4.5, "{tema:?}, {nome}: {c}");
+            }
+        }
+        assert_eq!(vistos, 3);
+    }
+
+    #[test]
+    fn os_avisos_se_leem_nos_cartoes_de_todos_os_temas() {
+        for tema in Tema::TODOS {
+            for escuro in [false, true] {
+                let p = tema.paleta(escuro);
+                let c = contraste(p.em_texto(AMBAR), p.cartao);
+                assert!(c >= 4.5, "{tema:?}: {c}");
+            }
+        }
+    }
 }

@@ -29,6 +29,7 @@ use crate::desenho::{self, Cena};
 use crate::dualsense::{
     self, COR_DO_CIRCULO, COR_DO_QUADRADO, COR_DO_TRIANGULO, COR_DO_XIS, TOUCHPAD,
 };
+use crate::relevo;
 use crate::tema;
 
 use campo::em_mm;
@@ -241,16 +242,27 @@ fn linear(cor: Color32) -> [f32; 4] {
 }
 
 fn cores_das_pecas(p: &tema::Paleta) -> CoresDasPecas {
-    let casca_clara = dualsense::luminancia(p.corpo) > 0.5;
+    let casca_clara = dualsense::casca_clara(p);
     let tecla = p
         .miolo
         .lerp_to_gamma(Color32::WHITE, if casca_clara { 0.05 } else { 0.09 });
     CoresDasPecas {
-        tecla: linear(tecla),
+        tecla: linear(p.pele.map_or(tecla, |pele| pele.tecla)),
+        analogico: linear(p.pele.map_or(tecla, |pele| pele.analogico)),
         // Ombros e gatilhos são pretos, como no DualSense, só um pouco mais
         // claros que o miolo para não sumirem contra a carcaça.
-        ombro: linear(p.miolo.lerp_to_gamma(Color32::WHITE, 0.14)),
-        gatilho: linear(p.miolo.lerp_to_gamma(Color32::WHITE, 0.12)),
+        ombro: linear(
+            p.pele
+                .map_or(p.miolo.lerp_to_gamma(Color32::WHITE, 0.14), |pele| {
+                    pele.ombro
+                }),
+        ),
+        gatilho: linear(
+            p.pele
+                .map_or(p.miolo.lerp_to_gamma(Color32::WHITE, 0.12), |pele| {
+                    pele.ombro
+                }),
+        ),
         simbolos: [
             COR_DO_TRIANGULO,
             COR_DO_CIRCULO,
@@ -284,8 +296,16 @@ fn bytes_do_quadro(
     p: &tema::Paleta,
     cena: &Cena<'_>,
 ) -> Vec<u8> {
-    let casca_clara = dualsense::luminancia(p.corpo) > 0.5;
+    let casca_clara = dualsense::casca_clara(p);
     let destaque = linear(p.destaque);
+    let lados = p.pele.and_then(|pele| pele.lados);
+    // A luz da cena clareia a casca. Na branca não se nota; na colorida, o tom
+    // muda, então ela entra mais escura.
+    let casca = |cor: Color32| {
+        let [r, g, b, a] = linear(cor);
+        let quanto = if lados.is_some() { 0.78 } else { 1.0 };
+        [r * quanto, g * quanto, b * quanto, a]
+    };
     let mistura = |a: [f32; 4], b: [f32; 4], t: f32| -> [f32; 4] {
         std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
     };
@@ -336,7 +356,7 @@ fn bytes_do_quadro(
     }
     valores.extend([olho.x, olho.y, olho.z, 1.0]);
     valores.extend([luz.x, luz.y, luz.z, if casca_clara { 0.82 } else { 0.95 }]);
-    valores.extend(linear(p.corpo));
+    valores.extend(casca(p.corpo));
     valores.extend(linear(p.miolo));
     valores.extend([barra[0], barra[1], barra[2], acesa]);
     valores.extend(destaque);
@@ -345,12 +365,61 @@ fn bytes_do_quadro(
     valores.extend(dedos[0]);
     valores.extend(dedos[1]);
     valores.extend(campo_uniforme);
+    // Palmeira do touchpad, lado esquerdo e lado direito, um depois do outro.
+    let riscos = match p.pele {
+        Some(pele) if pele.relevo => {
+            let r = relevo::do_controle();
+            [&r.palmeira[..], &r.esquerda[..], &r.direita[..]]
+        }
+        _ => [&[][..]; 3],
+    };
     valores.extend([
         f32::from(cena.leds_de_jogador & 0x1F),
         CHAO,
         cena.tremor,
         0.0,
     ]);
+    // O acabamento: sem ele, o miolo é de uma cor só, por cima e por baixo, e
+    // os botões de ação saem dele.
+    let miolo = p.pele.map_or([(0.0, p.miolo); 5], |pele| pele.miolo);
+    for (altura, cor) in miolo {
+        let [r, g, b, _] = linear(cor);
+        valores.extend([r, g, b, em_mm(egui::pos2(0.0, altura))[1]]);
+    }
+    let [r, g, b, _] = linear(p.miolo);
+    let (verso, acao, simbolo) = match p.pele {
+        Some(pele) => (
+            linear(lados.map_or(p.corpo, |l| l.centro)),
+            linear(pele.tecla),
+            // O último valor diz que as setas do direcional têm a mesma cor.
+            linear(pele.simbolo),
+        ),
+        None => (
+            [r, g, b, 1.0],
+            [r, g, b, 1.0].map(|v| v * 1.35 + 0.012),
+            [0.42, 0.42, 0.42, 0.0],
+        ),
+    };
+    valores.extend(verso);
+    // Quanto resta da casca no fundo de um corte.
+    let no_corte = if casca_clara { 0.45 } else { 0.3 };
+    valores.extend([acao[0], acao[1], acao[2], no_corte]);
+    valores.extend(simbolo);
+    valores.extend(casca(lados.map_or(p.corpo, |l| l.esquerdo)));
+    // O último valor diz que a casca tem duas cores.
+    let [r, g, b, _] = linear(lados.map_or(p.corpo, |l| l.centro));
+    valores.extend([r, g, b, if lados.is_some() { 1.0 } else { 0.0 }]);
+    // Quantos riscos há em cada parte e quanto a palmeira impressa clareia ou
+    // escurece o touchpad.
+    valores.extend(riscos.map(|parte| parte.len() as f32));
+    valores.push(if casca_clara { 0.62 } else { 3.4 });
+    let mut todos = riscos.into_iter().flatten();
+    for _ in 0..relevo::LIMITE {
+        valores.extend(todos.next().map_or([0.0; 4], |r| {
+            let ([ax, az], [bx, bz]) = (em_mm(r.de), em_mm(r.ate));
+            [ax, az, bx, bz]
+        }));
+    }
     debug_assert_eq!(valores.len() * 4, gpu::BYTES_DO_QUADRO);
     valores.iter().flat_map(|v| v.to_ne_bytes()).collect()
 }

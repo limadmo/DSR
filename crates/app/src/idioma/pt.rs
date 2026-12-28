@@ -228,11 +228,17 @@ pub const PT: Textos = Textos {
     tema_escuro: "Escuro",
     tema_ps5: "Estilo PS5",
     tema_xbox: "Estilo Xbox",
+    tema_gta6: "Estilo GTA 6",
+    tema_gta6_claro: "Estilo GTA 6 claro",
+    tema_nintendo: "Estilo Nintendo",
     tema_sistema_nota: "Claro ou escuro, junto com o sistema",
     tema_claro_nota: "Limpo e luminoso",
     tema_escuro_nota: "Limpo e confortável à noite",
     tema_ps5_nota: "Azul profundo e controle branco",
     tema_xbox_nota: "Carvão com verde",
+    tema_gta6_nota: "Noite de neon e controle preto",
+    tema_gta6_claro_nota: "Amanhecer e controle branco",
+    tema_nintendo_nota: "Vermelho, azul e grafite",
 
     jogos_ajuda: "O que o jogo deve reconhecer? O controle de verdade continua ligado ao \
         computador.",
@@ -260,6 +266,8 @@ pub const PT: Textos = Textos {
     o_jogo_ve: "O jogo vê",
     jogos_nota_real: "Muitos jogos só entendem controle de Xbox: se o jogo não reagir, escolha \
         Controle de Xbox.",
+    jogos_sem_os_botoes: "Pelo Bluetooth, muitos jogos não recebem os botões com o DSR aberto. \
+        Se o jogo não reagir, escolha DualSense de cabo ou Controle de Xbox na tela Jogos.",
     jogos_nota_xbox: "O botão PS vira o botão Xbox, também para a Game Bar.",
     jogos_nota_dualsense: "O som e a háptica que os jogos mandam ainda não chegam ao controle.",
     virtual_precisa: "O controle virtual precisa do usbip-win2 e do HidHide instalados, drivers \

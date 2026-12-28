@@ -225,11 +225,17 @@ pub const EN: Textos = Textos {
     tema_escuro: "Dark",
     tema_ps5: "PS5 style",
     tema_xbox: "Xbox style",
+    tema_gta6: "GTA 6 style",
+    tema_gta6_claro: "GTA 6 style, light",
+    tema_nintendo: "Nintendo style",
     tema_sistema_nota: "Light or dark, along with the system",
     tema_claro_nota: "Clean and bright",
     tema_escuro_nota: "Clean and easy on the eyes at night",
     tema_ps5_nota: "Deep blue and a white controller",
     tema_xbox_nota: "Charcoal with green",
+    tema_gta6_nota: "Neon night and a black controller",
+    tema_gta6_claro_nota: "Daybreak and a white controller",
+    tema_nintendo_nota: "Red, blue and graphite",
 
     jogos_ajuda: "What should the game recognize? The real controller stays connected to the \
         computer.",
@@ -257,6 +263,8 @@ pub const EN: Textos = Textos {
     o_jogo_ve: "The game sees",
     jogos_nota_real: "Many games only understand Xbox controllers: if the game doesn't react, \
         choose Xbox controller.",
+    jogos_sem_os_botoes: "Over Bluetooth, many games don't get the buttons while DSR is open. If \
+        the game doesn't react, choose Wired DualSense or Xbox controller on the Games screen.",
     jogos_nota_xbox: "The PS button becomes the Xbox button, for the Game Bar too.",
     jogos_nota_dualsense: "The sound and haptics that games send don't reach the controller \
         yet.",

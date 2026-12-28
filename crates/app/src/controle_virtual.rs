@@ -24,6 +24,8 @@
 
 use std::fmt;
 
+use ds_nucleo::Transporte;
+
 use crate::idioma::{com, t};
 
 /// Que controle os jogos veem.
@@ -76,6 +78,21 @@ impl ParaJogos {
             .into_iter()
             .find(|tipo| tipo.chave().eq_ignore_ascii_case(chave))
     }
+}
+
+/// Os jogos comuns ficam sem os botões? É o que acontece com o controle real
+/// pelo Bluetooth, num sistema que só entende o relatório simples: o DSR
+/// precisa do completo, e a tela Testar responde enquanto o jogo não recebe
+/// nada. `transporte` é o do controle ligado, se há um.
+#[must_use]
+pub fn jogos_sem_os_botoes(
+    escolha: ParaJogos,
+    transporte: Option<Transporte>,
+    sistema_so_entende_o_simples: bool,
+) -> bool {
+    sistema_so_entende_o_simples
+        && escolha == ParaJogos::Nenhum
+        && transporte == Some(Transporte::Bluetooth)
 }
 
 /// Em que pé está o controle virtual.
@@ -204,7 +221,8 @@ pub enum Painel {
 }
 
 pub use crate::sistema::controle_virtual::{
-    Virtual, desfazer_o_que_ficou, espelho_do_controle, ferramentas_instaladas,
+    SO_ENTENDE_O_SIMPLES, Virtual, desfazer_o_que_ficou, espelho_do_controle,
+    ferramentas_instaladas,
 };
 
 #[cfg(test)]
@@ -251,6 +269,21 @@ mod testes {
         };
         assert_eq!(Escondidos::de_texto(&e.para_texto()), e);
         assert!(Escondidos::default().vazio());
+    }
+
+    #[test]
+    fn so_o_controle_real_pelo_bluetooth_deixa_os_jogos_sem_os_botoes() {
+        let bluetooth = Some(Transporte::Bluetooth);
+        assert!(jogos_sem_os_botoes(ParaJogos::Nenhum, bluetooth, true));
+        // O controle virtual entrega os botões.
+        assert!(!jogos_sem_os_botoes(ParaJogos::DualSense, bluetooth, true));
+        assert!(!jogos_sem_os_botoes(ParaJogos::Xbox360, bluetooth, true));
+        // Pelo cabo o relatório é um só, e sem controle não há o que avisar.
+        let cabo = Some(Transporte::Usb);
+        assert!(!jogos_sem_os_botoes(ParaJogos::Nenhum, cabo, true));
+        assert!(!jogos_sem_os_botoes(ParaJogos::Nenhum, None, true));
+        // O sistema que lê o relatório completo não perde nada.
+        assert!(!jogos_sem_os_botoes(ParaJogos::Nenhum, bluetooth, false));
     }
 
     #[test]
