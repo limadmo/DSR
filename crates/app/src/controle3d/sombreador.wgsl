@@ -21,8 +21,25 @@ struct Quadro {
     dedo_2: vec4<f32>,
     // origem x, origem z, 1 / largura e 1 / profundidade do campo, em mm.
     campo: vec4<f32>,
-    // x: LEDs de jogador (bits); y: altura do chão; z: tremor; w: livre.
+    // x: LEDs de jogador (bits); y: altura do chão; z: tremor.
     extra: vec4<f32>,
+    // rgb: cores do miolo, do alto para o pé; w: onde cada uma fica, em z.
+    miolo_cores: array<vec4<f32>, 5>,
+    // Costas do controle.
+    verso: vec4<f32>,
+    // rgb: fundo dos botões de ação; w: quanto resta da casca num corte.
+    acao: vec4<f32>,
+    // rgb: símbolos parados; w: 1 se as setas do direcional os seguem.
+    simbolo: vec4<f32>,
+    // Metade esquerda da casca, e o touchpad. `casca` é a metade direita.
+    // O w do touchpad vale 1 numa casca de duas cores.
+    casca_esquerda: vec4<f32>,
+    touchpad: vec4<f32>,
+    // xyz: riscos na palmeira, no lado esquerdo e no direito; w: quanto a
+    // palmeira impressa clareia ou escurece o touchpad.
+    partes: vec4<f32>,
+    // x e z das duas pontas de cada risco, em milímetros, nessa ordem.
+    riscos: array<vec4<f32>, 288>,
 };
 
 @group(0) @binding(0) var<uniform> quadro: Quadro;
@@ -120,6 +137,74 @@ fn furos(xz: vec2<f32>) -> f32 {
     return d - 0.45;
 }
 
+// Cor do miolo na altura z.
+fn cor_do_miolo(z: f32) -> vec3<f32> {
+    var cor = quadro.miolo_cores[0].rgb;
+    for (var i = 1; i < 5; i++) {
+        let antes = quadro.miolo_cores[i - 1].w;
+        let vao = max(quadro.miolo_cores[i].w - antes, 0.001);
+        cor = mix(cor, quadro.miolo_cores[i].rgb, clamp((z - antes) / vao, 0.0, 1.0));
+    }
+    return cor;
+}
+
+// Até onde vai a sombra de um corte, em milímetros, e de onde vem a luz dele.
+const SOMBRA_DO_CORTE: f32 = 1.5;
+const LUZ_DO_CORTE: vec2<f32> = vec2<f32>(-0.6, -0.8);
+
+// Distância até a palmeira do touchpad; a da direita é o espelho.
+fn distancia_da_palmeira(xz: vec2<f32>) -> f32 {
+    let p = vec2<f32>(-abs(xz.x), xz.y);
+    var d = 1e3;
+    for (var i = 0; i < i32(quadro.partes.x + 0.5); i++) {
+        let risco = quadro.riscos[i];
+        let pa = p - risco.xy;
+        let ba = risco.zw - risco.xy;
+        let h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+        // Largo a 40% do comprimento e fino nas pontas, como no desenho plano.
+        let largura = 0.085 * length(ba) * min(h / 0.4, (1.0 - h) / 0.6);
+        d = min(d, length(pa - ba * h) - largura);
+    }
+    return d;
+}
+
+// Os cortes da casca. x: a sombra do degrau, que se apaga para o lado fundo;
+// y: o fio de luz na quina que olha para ela.
+fn cortes(p: vec2<f32>, aa: f32) -> vec2<f32> {
+    var de = i32(quadro.partes.x + 0.5);
+    var quantos = i32(quadro.partes.y + 0.5);
+    if (p.x > 0.0) {
+        de += quantos;
+        quantos = i32(quadro.partes.z + 0.5);
+    }
+    var marca = vec2<f32>(0.0);
+    for (var i = de; i < de + quantos; i++) {
+        let risco = quadro.riscos[i];
+        let pa = p - risco.xy;
+        let ba = risco.zw - risco.xy;
+        let h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+        let d = length(pa - ba * h);
+        if (d > SOMBRA_DO_CORTE + aa) {
+            continue;
+        }
+        let fundo = normalize(vec2<f32>(-ba.y, ba.x));
+        let virado = dot(fundo, LUZ_DO_CORTE);
+        let dentro = smoothstep(-aa, aa, dot(pa, fundo));
+        let resto = 1.0 - d / SOMBRA_DO_CORTE;
+        let fio = 1.0 - smoothstep(0.12, 0.12 + aa, d);
+        // Do lado da luz, só uma sombra fina rente ao fio, por fora.
+        let rente = (1.0 - smoothstep(0.1, 0.35 + aa, d)) * (1.0 - dentro) * 0.6;
+        let sombra = mix(
+            rente,
+            max(dentro * resto * resto * 0.8, fio),
+            smoothstep(-0.1, 0.35, -virado),
+        );
+        let luz = fio * smoothstep(-0.1, 0.35, virado);
+        marca = max(marca, vec2<f32>(sombra, luz));
+    }
+    return marca;
+}
+
 @fragment
 fn fs_corpo(s: Saida) -> @location(0) vec4<f32> {
     // O desenho do corpo (miolo, touchpad, furos) vai colado na peça: usa a
@@ -139,9 +224,43 @@ fn fs_corpo(s: Saida) -> @location(0) vec4<f32> {
     let no_touchpad = (1.0 - smoothstep(-aa, aa, f.b)) * em_cima;
     let escuro = max(1.0 - em_cima, no_miolo * em_cima);
 
-    var base = mix(quadro.casca.rgb, quadro.miolo.rgb, escuro);
+    let fundo = mix(quadro.verso.rgb, cor_do_miolo(s.local.z), em_cima);
+    let lado = smoothstep(-aa, aa, s.local.x);
+    var casca = mix(quadro.casca_esquerda.rgb, quadro.casca.rgb, lado);
+    // Com duas cores, o centro é uma peça só: o vão entre o touchpad e o miolo
+    // e a parede da frente seguem a cor dele, sem emenda no meio.
+    let vao = (1.0 - smoothstep(2.6, 3.2, f.b)) * (1.0 - smoothstep(2.6, 3.2, f.g));
+    let dx = vec2<f32>(quadro.campo.z, 0.0);
+    let dz = vec2<f32>(0.0, quadro.campo.w);
+    // Para onde o miolo se afasta: para fora (a casca) ou para dentro, entre as
+    // alças.
+    let para_fora = sign(s.local.x)
+        * (textureSample(t_campo, s_campo, uv + dx).g - textureSample(t_campo, s_campo, uv - dx).g);
+    let para_a_frente =
+        textureSample(t_campo, s_campo, uv + dz).g - textureSample(t_campo, s_campo, uv - dz).g;
+    let parede = (1.0 - smoothstep(0.15, 0.3, para_fora)) * smoothstep(0.0, 0.15, para_a_frente);
+    // A testa atrás do touchpad, onde ele se afasta reto para trás.
+    let ao_lado =
+        abs(textureSample(t_campo, s_campo, uv + dx).b - textureSample(t_campo, s_campo, uv - dx).b);
+    let para_tras =
+        textureSample(t_campo, s_campo, uv - dz).b - textureSample(t_campo, s_campo, uv + dz).b;
+    let testa = (1.0 - smoothstep(0.15, 0.3, ao_lado)) * smoothstep(0.0, 0.15, para_tras);
+    let centro = max(max(vao, parede), testa);
+    casca = mix(casca, quadro.touchpad.rgb, centro * quadro.touchpad.w);
+    var base = mix(casca, fundo, escuro);
+    base = mix(base, quadro.touchpad.rgb, no_touchpad);
     var aspereza = mix(0.5, 0.66, escuro);
     aspereza = mix(aspereza, 0.26, no_touchpad);
+
+    // Os cortes da casca e as palmeiras impressas no touchpad.
+    let na_casca = (1.0 - escuro) * (1.0 - no_touchpad) * smoothstep(0.1, 0.5, n.y);
+    if (quadro.partes.x > 0.5) {
+        let corte = cortes(s.local.xz, aa) * na_casca;
+        base *= mix(1.0, quadro.acao.w, corte.x);
+        base = mix(base, min(base * 2.2 + 0.02, vec3<f32>(1.0)), corte.y * 0.7);
+        let na_palmeira = (1.0 - smoothstep(-aa, aa, distancia_da_palmeira(s.local.xz))) * no_touchpad;
+        base *= mix(1.0, quadro.partes.w, na_palmeira);
+    }
 
     // Sulcos: em volta do touchpad, na divisa do miolo e na costura de baixo.
     // Os do campo só valem nas faces de cima: nas paredes, a projeção de cima
@@ -302,13 +421,17 @@ fn fs_pecas(s: Saida) -> @location(0) vec4<f32> {
     if (material == 2) {
         // Botão translúcido: fumê brilhante, com o símbolo em cinza que
         // acende na cor dele.
-        base = quadro.miolo.rgb * 1.35 + vec3<f32>(0.012);
+        base = quadro.acao.rgb;
         aspereza = 0.1;
         let no_simbolo = (1.0 - smoothstep(-aa, aa, d_simbolo)) * em_cima;
-        let cinza = vec3<f32>(0.42);
-        base = mix(base, mix(cinza, s.cor.rgb, brilho), no_simbolo);
+        // Num botão claro a luz some: apertado, ele se pinta da cor e o
+        // símbolo fica branco.
+        let claro = step(0.4, dot(base, vec3<f32>(0.2126, 0.7152, 0.0722)));
+        base = mix(base, s.cor.rgb * 0.45, brilho * claro);
+        let aceso = mix(s.cor.rgb, vec3<f32>(1.0), claro);
+        base = mix(base, mix(quadro.simbolo.rgb, aceso, brilho), no_simbolo);
         emissao += s.cor.rgb * no_simbolo * brilho * 1.8;
-        emissao += s.cor.rgb * brilho * 0.25 * (0.3 + pow(1.0 - nv, 2.0));
+        emissao += s.cor.rgb * brilho * 0.25 * (0.3 + pow(1.0 - nv, 2.0)) * (1.0 - claro);
     } else if (material == 3) {
         // Borracha do analógico, com pontos em volta do topo.
         aspereza = 0.72;
@@ -321,7 +444,8 @@ fn fs_pecas(s: Saida) -> @location(0) vec4<f32> {
         if (simbolo == 5) {
             // Seta gravada no braço do direcional.
             let seta = (1.0 - smoothstep(-aa, aa, d_seta)) * em_cima;
-            base = mix(base, base * 0.55 + vec3<f32>(0.01), seta);
+            let gravada = mix(base * 0.55 + vec3<f32>(0.01), quadro.simbolo.rgb, quadro.simbolo.w);
+            base = mix(base, gravada, seta);
         }
         if (simbolo == 6) {
             // Faixa do LED do mudo.
@@ -353,6 +477,8 @@ fn fs_pecas(s: Saida) -> @location(0) vec4<f32> {
 struct SaidaDaSombra {
     @builtin(position) clip: vec4<f32>,
     @location(0) xz: vec2<f32>,
+    // A mesma posição na tela, para saber quanto falta até a borda do desenho.
+    @location(1) tela: vec4<f32>,
 };
 
 @vertex
@@ -366,6 +492,7 @@ fn vs_sombra(@builtin(vertex_index) i: u32) -> SaidaDaSombra {
     var s: SaidaDaSombra;
     s.clip = quadro.vista_proj * vec4<f32>(xz.x, quadro.extra.y, xz.y, 1.0);
     s.xz = xz;
+    s.tela = s.clip;
     return s;
 }
 
@@ -374,5 +501,9 @@ fn fs_sombra(s: SaidaDaSombra) -> @location(0) vec4<f32> {
     let uv = (s.xz - quadro.campo.xy) * quadro.campo.zw;
     let d = textureSample(t_campo, s_campo, uv).r;
     let alfa = 0.34 * (1.0 - smoothstep(-14.0, 18.0, d)) + 0.18 * (1.0 - smoothstep(-6.0, 4.0, d));
-    return vec4<f32>(0.0, 0.0, 0.0, alfa);
+    // A sombra some antes da borda do desenho. Sem isso, terminava numa linha
+    // reta embaixo do controle.
+    let borda = abs(s.tela.xy / s.tela.w);
+    let some = (1.0 - smoothstep(0.86, 1.0, borda.x)) * (1.0 - smoothstep(0.78, 0.99, borda.y));
+    return vec4<f32>(0.0, 0.0, 0.0, alfa * some);
 }

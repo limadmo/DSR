@@ -60,12 +60,15 @@ type Nomes<T> = (T, &'static str, &'static str);
 const IDIOMA_AUTOMATICO: &str = "auto";
 
 /// Nome de cada tema no arquivo. Não muda com o nome da tela.
-const TEMAS: [Nomes<Tema>; 5] = [
+const TEMAS: [Nomes<Tema>; 8] = [
     (Tema::Sistema, "system", "sistema"),
     (Tema::Claro, "light", "claro"),
     (Tema::Escuro, "dark", "escuro"),
     (Tema::Ps5, "ps5", "ps5"),
     (Tema::Xbox, "xbox", "xbox"),
+    (Tema::Gta6, "gta6", "gta6"),
+    (Tema::Gta6Claro, "gta6-light", "gta6-claro"),
+    (Tema::Nintendo, "nintendo", "nintendo"),
 ];
 const EFEITOS_DE_LUZ: [Nomes<EfeitoDeLuz>; 4] = [
     (EfeitoDeLuz::Fixa, "solid", "fixa"),

@@ -11,6 +11,7 @@
 //! centrípetas, e as formas côncavas (o corpo e o miolo) viram malhas de
 //! triângulos uma vez só, na primeira vez que o controle é desenhado.
 
+use std::collections::HashMap;
 use std::f32::consts::TAU;
 use std::sync::OnceLock;
 
@@ -22,7 +23,8 @@ use eframe::egui::{
 use ds_nucleo::entrada::{Botoes, Direcional};
 
 use crate::desenho::{self, Cena};
-use crate::tema::{self, Paleta};
+use crate::relevo;
+use crate::tema::{self, Paleta, Pele};
 
 /// Largura da grade do desenho.
 pub(crate) const LARGURA: f32 = 640.0;
@@ -156,6 +158,8 @@ struct Geometria {
     triangulos_do_contorno: Vec<[u32; 3]>,
     miolo: Vec<Pos2>,
     triangulos_do_miolo: Vec<[u32; 3]>,
+    /// O miolo em triângulos pequenos, para o degradê de várias cores.
+    miolo_fino: (Vec<Pos2>, Vec<[u32; 3]>),
     divisas: [Vec<Pos2>; 2],
     touchpad: Vec<Pos2>,
     luz: [Vec<Pos2>; 2],
@@ -250,9 +254,11 @@ fn montar() -> Geometria {
     let ombro_esquerdo: Vec<Pos2> = OMBRO_ESQUERDO.iter().copied().map(ponto).collect();
     let ombro_direito = ombro_esquerdo.iter().rev().copied().map(espelhar).collect();
 
+    let triangulos_do_miolo = triangular(&miolo);
     Geometria {
         triangulos_do_contorno: triangular(&contorno),
-        triangulos_do_miolo: triangular(&miolo),
+        miolo_fino: subdividir(miolo.clone(), triangulos_do_miolo.clone(), 16.0),
+        triangulos_do_miolo,
         contorno,
         miolo,
         divisas: [divisa_esquerda, divisa_direita],
@@ -260,6 +266,23 @@ fn montar() -> Geometria {
         luz: [luz_esquerda, luz_direita],
         ombros: [ombro_esquerdo, ombro_direito],
     }
+}
+
+/// O ponto está dentro do contorno do controle, com uma folga da borda.
+pub(crate) fn na_casca(p: Pos2) -> bool {
+    const FOLGA: f32 = 3.0;
+    let contorno = &geometria().contorno;
+    let mut dentro = false;
+    for (indice, a) in contorno.iter().enumerate() {
+        let b = contorno[(indice + 1) % contorno.len()];
+        if a.distance(p) < FOLGA {
+            return false;
+        }
+        if (a.y > p.y) != (b.y > p.y) && p.x < a.x + (b.x - a.x) * (p.y - a.y) / (b.y - a.y) {
+            dentro = !dentro;
+        }
+    }
+    dentro
 }
 
 /// Curva Catmull-Rom centrípeta pelos pontos de referência. Passa por todos
@@ -400,6 +423,47 @@ fn triangular(pontos: &[Pos2]) -> Vec<[u32; 3]> {
     triangulos
 }
 
+/// Corta os triângulos até nenhum lado passar de `maior_lado`. Dois triângulos
+/// vizinhos cortam o lado comum no mesmo ponto, e a malha segue sem frestas.
+fn subdividir(
+    mut pontos: Vec<Pos2>,
+    triangulos: Vec<[u32; 3]>,
+    maior_lado: f32,
+) -> (Vec<Pos2>, Vec<[u32; 3]>) {
+    let mut meios: HashMap<(u32, u32), u32> = HashMap::new();
+    let mut prontos = Vec::new();
+    let mut fila = triangulos;
+    while let Some([a, b, c]) = fila.pop() {
+        let lado = |i: u32, j: u32| pontos[i as usize].distance(pontos[j as usize]);
+        // O lado mais comprido vai para a frente. No empate, decide o par de
+        // pontos, igual para os dois vizinhos.
+        let [a, b, c] = [[a, b, c], [b, c, a], [c, a, b]]
+            .into_iter()
+            .max_by(|x, y| {
+                lado(x[0], x[1])
+                    .total_cmp(&lado(y[0], y[1]))
+                    .then_with(|| chave(x[0], x[1]).cmp(&chave(y[0], y[1])))
+            })
+            .unwrap_or([a, b, c]);
+        if lado(a, b) <= maior_lado {
+            prontos.push([a, b, c]);
+            continue;
+        }
+        let meio = *meios.entry(chave(a, b)).or_insert_with(|| {
+            pontos.push(pontos[a as usize] + (pontos[b as usize] - pontos[a as usize]) / 2.0);
+            pontos.len() as u32 - 1
+        });
+        fila.push([a, meio, c]);
+        fila.push([meio, b, c]);
+    }
+    (pontos, prontos)
+}
+
+/// Os dois pontos de um lado, na mesma ordem para os dois triângulos dele.
+fn chave(a: u32, b: u32) -> (u32, u32) {
+    (a.min(b), a.max(b))
+}
+
 fn dentro_do_triangulo(p: Pos2, a: Pos2, b: Pos2, c: Pos2) -> bool {
     let lado = |u: Pos2, v: Pos2| (v - u).x * (p - u).y - (v - u).y * (p - u).x;
     let (d1, d2, d3) = (lado(a, b), lado(b, c), lado(c, a));
@@ -416,20 +480,48 @@ struct Cores {
     /// A casca é clara (controle branco) ou escura (Midnight Black e afins).
     casca_clara: bool,
     casca: Color32,
-    casca_embaixo: Color32,
+    casca_esquerda: Color32,
+    touchpad: Color32,
     miolo: Color32,
     miolo_em_cima: Color32,
     /// Fundo das teclas translúcidas da casca.
     tecla: Color32,
     aro: Color32,
     simbolo: Color32,
+    /// Ícones de Create e Options, impressos na casca e não numa tecla.
+    icone: Color32,
     /// Sulcos em volta do touchpad e da barra de luz apagada.
     sulco: Color32,
+    /// Analógicos e botão PS.
+    analogico: Color32,
+    ombro: Color32,
+    pele: Option<Pele>,
 }
 
 impl Cores {
+    /// Cor do miolo na altura `y` da grade, sem o clarear do alto.
+    fn miolo_em(&self, y: f32) -> Color32 {
+        self.pele.map_or(self.miolo, |pele| pele.miolo_em(y))
+    }
+
+    /// Realce ou sombra de uma cor: clareia as escuras e escurece as claras.
+    fn relevo(cor: Color32, quanto: f32) -> Color32 {
+        if luminancia(cor) > 0.5 {
+            cor.lerp_to_gamma(Color32::BLACK, quanto * 0.7)
+        } else {
+            cor.lerp_to_gamma(Color32::WHITE, quanto)
+        }
+    }
+
+    /// A cor da casca no pé do controle, na sombra.
+    fn embaixo(&self, casca: Color32) -> Color32 {
+        let quanto = if luminancia(casca) > 0.4 { 0.08 } else { 0.25 };
+        casca.lerp_to_gamma(Color32::BLACK, quanto)
+    }
+
     fn do_tema(p: &Paleta) -> Self {
-        let casca_clara = luminancia(p.corpo) > 0.5;
+        let casca_clara = casca_clara(p);
+        let lados = p.pele.and_then(|pele| pele.lados);
         let tom = |quanto: f32| {
             if casca_clara {
                 p.corpo.lerp_to_gamma(Color32::BLACK, quanto)
@@ -440,19 +532,39 @@ impl Cores {
         Self {
             casca_clara,
             casca: p.corpo,
-            casca_embaixo: if casca_clara {
-                p.corpo.lerp_to_gamma(Color32::BLACK, 0.08)
-            } else {
-                p.corpo.lerp_to_gamma(Color32::BLACK, 0.25)
-            },
+            casca_esquerda: lados.map_or(p.corpo, |l| l.esquerdo),
+            touchpad: lados.map_or(p.corpo, |l| l.centro),
             miolo: p.miolo,
             miolo_em_cima: p.miolo.lerp_to_gamma(Color32::WHITE, 0.07),
-            tecla: tom(0.06),
-            aro: tom(0.2),
-            simbolo: tom(0.42),
-            sulco: tom(0.18),
+            tecla: p.pele.map_or(tom(0.06), |pele| pele.tecla),
+            aro: match (lados, p.pele) {
+                (Some(l), _) => l.centro.lerp_to_gamma(Color32::WHITE, 0.12),
+                // O vão escuro em volta das teclas do controle branco.
+                (None, Some(pele)) if pele.relevo && casca_clara => tom(0.55),
+                _ => tom(0.2),
+            },
+            simbolo: p.pele.map_or(tom(0.42), |pele| pele.simbolo),
+            icone: lados.map(|l| l.centro).unwrap_or(
+                p.pele
+                    .map(|pele| pele.simbolo)
+                    .filter(|cor| (luminancia(*cor) - luminancia(p.corpo)).abs() > 0.3)
+                    .unwrap_or(tom(0.42)),
+            ),
+            sulco: lados.map_or(tom(0.18), |l| l.centro.lerp_to_gamma(Color32::BLACK, 0.3)),
+            analogico: p.pele.map_or(p.miolo, |pele| pele.analogico),
+            ombro: p
+                .pele
+                .map_or(p.miolo.lerp_to_gamma(Color32::WHITE, 0.12), |pele| {
+                    pele.ombro
+                }),
+            pele: p.pele,
         }
     }
+}
+
+/// O controle é claro: o branco e o colorido contam, o preto e o cinza não.
+pub(crate) fn casca_clara(p: &Paleta) -> bool {
+    luminancia(p.corpo) > 0.4
 }
 
 pub(crate) fn luminancia(cor: Color32) -> f32 {
@@ -521,6 +633,17 @@ impl Pincel<'_> {
         deslocamento: Vec2,
         cor: impl Fn(Pos2) -> Color32,
     ) {
+        self.malha_em(&self.pintor, pontos, triangulos, deslocamento, cor);
+    }
+
+    fn malha_em(
+        &self,
+        pintor: &Painter,
+        pontos: &[Pos2],
+        triangulos: &[[u32; 3]],
+        deslocamento: Vec2,
+        cor: impl Fn(Pos2) -> Color32,
+    ) {
         let mut malha = Mesh::default();
         for ponto in pontos {
             malha.colored_vertex(self.m.p(*ponto + deslocamento), cor(*ponto));
@@ -528,7 +651,7 @@ impl Pincel<'_> {
         for [a, b, c] in triangulos {
             malha.add_triangle(*a, *b, *c);
         }
-        self.pintor.add(malha);
+        pintor.add(malha);
     }
 
     fn traco(&self, largura: f32, cor: Color32) -> Stroke {
@@ -668,10 +791,7 @@ fn ombros(k: &Pincel<'_>, g: &Geometria, apertados: [bool; 2]) {
             LARGURA - 120.0
         };
         k.brilho(pos2(x, 50.0), 70.0, k.p.destaque, 0.6 * t);
-        let cor =
-            k.c.miolo
-                .lerp_to_gamma(Color32::WHITE, 0.12)
-                .lerp_to_gamma(k.p.destaque, t);
+        let cor = k.c.ombro.lerp_to_gamma(k.p.destaque, t);
         k.pintor.add(Shape::convex_polygon(
             k.m.todos(pontos),
             cor,
@@ -682,14 +802,31 @@ fn ombros(k: &Pincel<'_>, g: &Geometria, apertados: [bool; 2]) {
 
 /// Casca clara inteira, o miolo escuro por cima e as bordas.
 fn corpo(k: &Pincel<'_>, g: &Geometria) {
-    let (casca, casca_embaixo) = (k.c.casca, k.c.casca_embaixo);
-    k.malha(&g.contorno, &g.triangulos_do_contorno, Vec2::ZERO, |p| {
-        degrade(casca, casca_embaixo, 48.0, 457.0, p.y)
-    });
-    let (miolo_em_cima, miolo) = (k.c.miolo_em_cima, k.c.miolo);
-    k.malha(&g.miolo, &g.triangulos_do_miolo, Vec2::ZERO, |p| {
-        degrade(miolo_em_cima, miolo, 179.0, 400.0, p.y)
-    });
+    // Cada metade cortada no meio: numa casca de uma cor só, as duas são iguais.
+    let meio = k.m.p(pos2(MEIO, 0.0)).x;
+    let (esquerda, direita) = k.pintor.clip_rect().split_left_right_at_x(meio);
+    for (parte, casca) in [(esquerda, k.c.casca_esquerda), (direita, k.c.casca)] {
+        let casca_embaixo = k.c.embaixo(casca);
+        k.malha_em(
+            &k.pintor.with_clip_rect(parte),
+            &g.contorno,
+            &g.triangulos_do_contorno,
+            Vec2::ZERO,
+            |p| degrade(casca, casca_embaixo, 48.0, 457.0, p.y),
+        );
+    }
+    if let Some(pele) = k.c.pele {
+        if pele.relevo {
+            cortes(k);
+        }
+        let (pontos, triangulos) = &g.miolo_fino;
+        k.malha(pontos, triangulos, Vec2::ZERO, |p| pele.miolo_em(p.y));
+    } else {
+        let (miolo_em_cima, miolo) = (k.c.miolo_em_cima, k.c.miolo);
+        k.malha(&g.miolo, &g.triangulos_do_miolo, Vec2::ZERO, |p| {
+            degrade(miolo_em_cima, miolo, 179.0, 400.0, p.y)
+        });
+    }
 
     // Reflexo nas laterais escuras; nas claras não aparece.
     if !k.c.casca_clara {
@@ -709,8 +846,77 @@ fn corpo(k: &Pincel<'_>, g: &Geometria) {
         k.traco(1.2, borda),
     ));
     for divisa in &g.divisas {
-        k.pintor
-            .add(Shape::line(k.m.todos(divisa), k.traco(1.0, k.c.miolo)));
+        for trecho in divisa.windows(2) {
+            let cor = k.c.miolo_em(trecho[0].y);
+            k.pintor
+                .line_segment([k.m.p(trecho[0]), k.m.p(trecho[1])], k.traco(1.0, cor));
+        }
+    }
+}
+
+/// Os cortes em zigue-zague da casca: do lado da sombra, um degrau escuro que
+/// se apaga; do lado da luz, um fio claro.
+fn cortes(k: &Pincel<'_>) {
+    let (sombra, luz) = if k.c.casca_clara {
+        (
+            Color32::from_black_alpha(64),
+            Color32::from_white_alpha(230),
+        )
+    } else {
+        (
+            Color32::from_black_alpha(190),
+            Color32::from_white_alpha(84),
+        )
+    };
+    let relevo = relevo::do_controle();
+    for risco in relevo.esquerda.iter().chain(&relevo.direita) {
+        let (de, ate) = (k.m.p(risco.de), k.m.p(risco.ate));
+        let fundo = risco.para_o_fundo();
+        let virado = fundo.dot(relevo::LUZ);
+        if virado > 0.0 {
+            // A quina que olha para a luz: um fio claro com a sombra rente a ele,
+            // para o corte aparecer também numa casca branca.
+            let rente = [risco.de, risco.ate].map(|p| k.m.p(p - fundo * 0.7));
+            k.pintor
+                .line_segment(rente, k.traco(0.8, sombra.gamma_multiply(0.6)));
+            k.pintor
+                .line_segment([de, ate], k.traco(0.9, luz.gamma_multiply(virado.sqrt())));
+            continue;
+        }
+        let cor = sombra.gamma_multiply((-virado).sqrt());
+        let mut malha = Mesh::default();
+        malha.colored_vertex(de, cor);
+        malha.colored_vertex(ate, cor);
+        for (ponta, alcance) in [risco.de, risco.ate].into_iter().zip(risco.alcance) {
+            let fim = ponta + fundo * (relevo::SOMBRA * alcance);
+            malha.colored_vertex(k.m.p(fim), Color32::TRANSPARENT);
+        }
+        malha.add_triangle(0, 1, 3);
+        malha.add_triangle(0, 3, 2);
+        k.pintor.add(malha);
+        k.pintor.line_segment([de, ate], k.traco(0.7, cor));
+    }
+}
+
+/// As duas palmeiras impressas no touchpad.
+fn palmeiras(k: &Pincel<'_>) {
+    let cor = if k.c.casca_clara {
+        Color32::from_black_alpha(44)
+    } else {
+        Color32::from_white_alpha(52)
+    };
+    for risco in &relevo::do_controle().palmeira {
+        for espelhada in [false, true] {
+            let lado = |p: Pos2| if espelhada { espelhar(p) } else { p };
+            let (de, ate) = (lado(risco.de), lado(risco.ate));
+            let ao_lado = (ate - de).rot90() * relevo::MEIA_LARGURA;
+            let meio = de + (ate - de) * 0.4;
+            k.pintor.add(Shape::convex_polygon(
+                k.m.todos(&[de, meio + ao_lado, ate, meio - ao_lado]),
+                cor,
+                Stroke::NONE,
+            ));
+        }
     }
 }
 
@@ -730,15 +936,15 @@ fn touchpad(k: &Pincel<'_>, g: &Geometria, cena: &Cena<'_>, apertado: bool) {
         .iter()
         .map(|p| centro + (*p - centro) * afundar)
         .collect();
-    let (cima, baixo) = if k.c.casca_clara {
+    let (cima, baixo) = if luminancia(k.c.touchpad) > 0.5 {
         (
-            k.c.casca.lerp_to_gamma(Color32::WHITE, 0.6),
-            k.c.casca.lerp_to_gamma(Color32::BLACK, 0.04),
+            k.c.touchpad.lerp_to_gamma(Color32::WHITE, 0.6),
+            k.c.touchpad.lerp_to_gamma(Color32::BLACK, 0.04),
         )
     } else {
         (
-            k.c.casca.lerp_to_gamma(Color32::WHITE, 0.08),
-            k.c.casca.lerp_to_gamma(Color32::BLACK, 0.12),
+            k.c.touchpad.lerp_to_gamma(Color32::WHITE, 0.08),
+            k.c.touchpad.lerp_to_gamma(Color32::BLACK, 0.12),
         )
     };
     let (cima, baixo) = (
@@ -759,6 +965,9 @@ fn touchpad(k: &Pincel<'_>, g: &Geometria, cena: &Cena<'_>, apertado: bool) {
         k.m.todos(&pontos),
         k.traco(1.4, k.c.sulco.lerp_to_gamma(k.p.destaque, t)),
     ));
+    if k.c.pele.is_some_and(|pele| pele.relevo) {
+        palmeiras(k);
+    }
     let area = Rect::from_min_max(k.m.p(pos2(205.0, 55.0)), k.m.p(pos2(435.0, 173.0)));
     desenho::dedos(&k.pintor, area, cena.rastros, &k.p);
 }
@@ -795,12 +1004,12 @@ fn leds_e_alto_falante(k: &Pincel<'_>, leds: u8) {
             k.pintor.circle_filled(
                 k.m.p(centro),
                 k.m.d(1.4),
-                k.c.miolo.lerp_to_gamma(Color32::WHITE, 0.1),
+                k.c.miolo_em(centro.y).lerp_to_gamma(Color32::WHITE, 0.1),
             );
         }
     }
     let furo = Color32::from_black_alpha(220);
-    let aro = k.c.miolo.lerp_to_gamma(Color32::WHITE, 0.14);
+    let aro = k.c.miolo_em(204.0).lerp_to_gamma(Color32::WHITE, 0.14);
     for (y, quantos) in [(199.0, 6), (209.0, 5)] {
         for indice in 0..quantos {
             let x = MEIO + (indice as f32 - (quantos - 1) as f32 / 2.0) * 10.0;
@@ -835,7 +1044,7 @@ fn create_e_options(k: &Pincel<'_>, apertados: [bool; 2]) {
             StrokeKind::Inside,
         );
     }
-    let icone = k.traco(1.3, k.c.simbolo);
+    let icone = k.traco(1.3, k.c.icone);
     // Create: três raios.
     let base = pos2(CREATE.x, 67.0);
     for ponta in [
@@ -992,19 +1201,21 @@ fn desenhar_simbolo(pintor: &Painter, simbolo: Simbolo, centro: Pos2, raio: f32,
 
 /// Analógicos: poço escuro, cabeça com anel texturizado e topo côncavo.
 fn analogicos(k: &Pincel<'_>, cena: &Cena<'_>, apertados: [bool; 2]) {
-    let poco = k.c.miolo.lerp_to_gamma(Color32::BLACK, 0.45);
-    let anel = k.c.miolo.lerp_to_gamma(Color32::WHITE, 0.09);
-    let textura = k.c.miolo.lerp_to_gamma(Color32::WHITE, 0.24);
-    let topo = k.c.miolo.lerp_to_gamma(Color32::WHITE, 0.05);
-    let borda_do_topo = k.c.miolo.lerp_to_gamma(Color32::WHITE, 0.2);
+    let poco = k.c.miolo_em(245.0).lerp_to_gamma(Color32::BLACK, 0.45);
+    let aro_do_poco = if k.c.pele.is_some() { 0.3 } else { 0.08 };
+    let aro_do_poco =
+        k.c.miolo_em(215.0)
+            .lerp_to_gamma(Color32::WHITE, aro_do_poco);
+    let cabeca_clara = luminancia(k.c.analogico) > 0.5;
+    let anel = Cores::relevo(k.c.analogico, if cabeca_clara { 0.02 } else { 0.09 });
+    let textura = Cores::relevo(k.c.analogico, 0.24);
+    let topo = Cores::relevo(k.c.analogico, if cabeca_clara { 0.12 } else { 0.05 });
+    let borda_do_topo = Cores::relevo(k.c.analogico, 0.2);
     for (indice, (centro, apertado)) in ANALOGICOS.into_iter().zip(apertados).enumerate() {
         let t = k.animar(("analogico", indice), apertado);
         k.pintor.circle_filled(k.m.p(centro), k.m.d(50.0), poco);
-        k.pintor.circle_stroke(
-            k.m.p(centro),
-            k.m.d(50.0),
-            k.traco(1.0, k.c.miolo.lerp_to_gamma(Color32::WHITE, 0.08)),
-        );
+        k.pintor
+            .circle_stroke(k.m.p(centro), k.m.d(50.0), k.traco(1.0, aro_do_poco));
         if let Some(rastro) = cena.rastros.analogicos.get(indice) {
             let total = rastro.len().max(1) as f32;
             for (ordem, ponto) in rastro.iter().enumerate() {
@@ -1075,14 +1286,12 @@ fn centro(k: &Pincel<'_>, ps: bool, mudo: bool, led_do_mudo: bool, xbox: bool) {
     k.pintor.circle_filled(
         tela,
         k.m.d(10.5 * (1.0 - 0.06 * t_ps)),
-        k.c.miolo
-            .lerp_to_gamma(Color32::WHITE, 0.16)
-            .lerp_to_gamma(k.p.destaque, t_ps),
+        Cores::relevo(k.c.analogico, 0.16).lerp_to_gamma(k.p.destaque, t_ps),
     );
     k.pintor.circle_stroke(
         tela,
         k.m.d(10.5),
-        k.traco(1.0, k.c.miolo.lerp_to_gamma(Color32::WHITE, 0.3)),
+        k.traco(1.0, Cores::relevo(k.c.analogico, 0.3)),
     );
     if xbox {
         // Anel com um X aceso em verde, como no 3D.
@@ -1109,7 +1318,8 @@ fn centro(k: &Pincel<'_>, ps: bool, mudo: bool, led_do_mudo: bool, xbox: bool) {
     let cor = if led_do_mudo {
         COR_DO_MUDO
     } else {
-        k.c.miolo.lerp_to_gamma(Color32::WHITE, 0.55)
+        k.c.miolo_em(BOTAO_DO_MUDO.y)
+            .lerp_to_gamma(Color32::WHITE, 0.55)
     };
     let caixa = Rect::from_center_size(
         k.m.p(BOTAO_DO_MUDO),
@@ -1129,21 +1339,12 @@ fn centro(k: &Pincel<'_>, ps: bool, mudo: bool, led_do_mudo: bool, xbox: bool) {
 mod testes {
     use super::*;
 
-    /// Contraste entre duas cores opacas, de 1 a 21, pela conta da WCAG.
-    fn contraste(a: Color32, b: Color32) -> f32 {
-        let luz = |cor: Color32| {
-            let c = eframe::egui::Rgba::from(cor);
-            0.2126 * c.r() + 0.7152 * c.g() + 0.0722 * c.b() + 0.05
-        };
-        luz(a).max(luz(b)) / luz(a).min(luz(b))
-    }
-
     #[test]
     fn o_texto_fora_da_parte_colorida_se_le_em_todos_os_temas() {
         for tema in tema::Tema::TODOS {
             for escuro in [false, true] {
                 let p = tema.paleta(escuro);
-                let c = contraste(p.texto, p.tecla);
+                let c = tema::testes::contraste(p.texto, p.tecla);
                 assert!(c >= 4.5, "{tema:?}: {c}");
             }
         }

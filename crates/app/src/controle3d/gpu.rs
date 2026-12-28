@@ -25,7 +25,7 @@ const BYTES_DO_VERTICE: u64 = 32;
 /// Bytes de uma instância: matriz, cor e parâmetros.
 const BYTES_DA_INSTANCIA: u64 = 96;
 /// Bytes do bloco de dados do quadro.
-pub const BYTES_DO_QUADRO: usize = 64 + 12 * 16;
+pub const BYTES_DO_QUADRO: usize = 64 + (12 + 11 + crate::relevo::LIMITE) * 16;
 /// Lado máximo da textura do controle, em pixels.
 const LADO_MAXIMO: u32 = 4096;
 

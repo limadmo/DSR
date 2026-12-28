@@ -44,6 +44,7 @@ mod luz;
 mod monitores;
 mod ponteiro;
 mod preferencias;
+mod relevo;
 mod residente;
 mod sensores;
 mod servico;

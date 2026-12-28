@@ -66,7 +66,7 @@ fn conectado(ui: &mut Ui, estado: &Estado) -> bool {
                 });
                 nota(ui, t.como_ligar_o_controle);
                 if let Some(erro) = &estado.ultimo_erro {
-                    ui.colored_label(tema::AMBAR, com(t.ultimo_problema, &[erro]));
+                    desenho::aviso(ui, com(t.ultimo_problema, &[erro]));
                 }
             });
             ui.add_space(12.0);
@@ -74,7 +74,7 @@ fn conectado(ui: &mut Ui, estado: &Estado) -> bool {
         }
         Conexao::SemHid(erro) => {
             cartao(ui, t.sistema_nao_deixou, |ui| {
-                ui.colored_label(tema::AMBAR, erro);
+                desenho::aviso(ui, erro);
             });
             ui.add_space(12.0);
             false
@@ -159,7 +159,7 @@ impl Aplicativo {
         desenho::cabecalho(ui, t.tela_inicio, "");
         conectado(ui, estado);
         if let Some(aviso) = &self.aviso_da_bandeja {
-            ui.colored_label(tema::AMBAR, com(t.sem_icone_na_bandeja, &[aviso]));
+            desenho::aviso(ui, com(t.sem_icone_na_bandeja, &[aviso]));
         }
         // No alto: no fim da página o aviso ficava atrás da barra de baixo.
         let sem_botoes = sem_os_botoes(self.desejado.para_jogos, estado);
@@ -221,7 +221,7 @@ impl Aplicativo {
                 &mut self.mouse_ligado,
             );
             if let Some(aviso) = &estado.aviso_do_mouse {
-                ui.colored_label(tema::AMBAR, aviso);
+                desenho::aviso(ui, aviso);
             }
             ui.add_space(6.0);
             let mut microfone = !self.desejado.microfone_no_mudo;
@@ -340,7 +340,7 @@ impl Aplicativo {
         let agora = ui.input(|i| i.time);
         let p = tema::paleta(ui);
         if let Some(aviso) = &self.aviso_da_bandeja {
-            ui.colored_label(tema::AMBAR, com(t.sem_icone_na_bandeja, &[aviso]));
+            desenho::aviso(ui, com(t.sem_icone_na_bandeja, &[aviso]));
         }
 
         // O movimento, ao vivo: o gráfico e a inclinação andam sozinhos, porque
@@ -548,7 +548,7 @@ impl Aplicativo {
                                 RichText::new(format!("{percentual}%"))
                                     .size(16.0)
                                     .strong()
-                                    .color(desenho::cor_da_carga(percentual)),
+                                    .color(p.em_texto(desenho::cor_da_carga(percentual))),
                             );
                         });
                         ui.label(detalhe(nome_do_estado_da_bateria(situacao)));
@@ -822,7 +822,7 @@ impl Aplicativo {
                 nota(ui, t.touchpad_demo_ponteiro);
             }
             if let Some(aviso) = &estado.aviso_do_mouse {
-                ui.colored_label(tema::AMBAR, aviso);
+                desenho::aviso(ui, aviso);
             }
         });
         ui.add_space(12.0);
@@ -1100,7 +1100,7 @@ impl Aplicativo {
             ui.ctx().request_repaint();
         }
         if let Some(aviso) = &self.aviso_do_modo {
-            ui.colored_label(tema::AMBAR, com(t.nao_deu_para_guardar, &[aviso]));
+            desenho::aviso(ui, com(t.nao_deu_para_guardar, &[aviso]));
         }
         nota(ui, t.aparencia_nota);
         ui.add_space(desenho::VAO_ENTRE_CARTOES);
@@ -1173,7 +1173,7 @@ impl Aplicativo {
         let escolha = self.desejado.para_jogos;
         let passo = |ui: &mut Ui, numero: &str, titulo: &str, detalhe: &str| {
             ui.horizontal_top(|ui| {
-                ui.label(RichText::new(numero).strong().color(p.destaque));
+                ui.label(RichText::new(numero).strong().color(p.destaque_em_texto()));
                 ui.vertical(|ui| {
                     ui.label(RichText::new(titulo).strong().color(p.texto));
                     if !detalhe.is_empty() {
@@ -1222,7 +1222,7 @@ impl Aplicativo {
                 ParaJogos::DualSense => nota(ui, t.jogos_nota_dualsense),
             }
             if let Err(falta) = controle_virtual::ferramentas_instaladas() {
-                ui.colored_label(tema::AMBAR, com(t.virtual_precisa, &[&falta]));
+                desenho::aviso(ui, com(t.virtual_precisa, &[&falta]));
             }
             nota(ui, t.virtual_experimental);
             if escolha != ParaJogos::Nenhum {
@@ -1262,7 +1262,7 @@ impl Aplicativo {
                 self.trocar_o_inicio();
             }
             if let Some(aviso) = &self.aviso_do_inicio {
-                ui.colored_label(tema::AMBAR, com(t.nao_deu_para_mudar, &[aviso]));
+                desenho::aviso(ui, com(t.nao_deu_para_mudar, &[aviso]));
             }
             if self.demonstracao {
                 ui.add_space(8.0);
@@ -1285,7 +1285,7 @@ impl Aplicativo {
                 self.trocar_a_bandeja();
             }
             if let Some(aviso) = &self.aviso_da_escolha_da_bandeja {
-                ui.colored_label(tema::AMBAR, com(t.nao_deu_para_guardar, &[aviso]));
+                desenho::aviso(ui, com(t.nao_deu_para_guardar, &[aviso]));
             }
             ui.add_space(8.0);
             nota(
@@ -1301,7 +1301,7 @@ impl Aplicativo {
         cartao(ui, t.ajustes_guardados, |ui| {
             ui.label(t.ajustes_guardados_nota);
             if let Some(aviso) = &self.aviso_dos_ajustes {
-                ui.colored_label(tema::AMBAR, aviso);
+                desenho::aviso(ui, aviso);
             }
             ui.add_space(8.0);
             if self.demonstracao {

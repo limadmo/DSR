@@ -157,7 +157,7 @@ pub fn cartao_de_resumo(
         &pintor,
         Rect::from_center_size(pos2(dentro.left() + 8.0, meio_do_titulo), vec2(16.0, 16.0)),
         icone,
-        cor_do_titulo.lerp_to_gamma(p.destaque, t),
+        cor_do_titulo.lerp_to_gamma(p.destaque_em_texto(), t),
     );
     pintor.text(
         pos2(dentro.left() + 24.0, meio_do_titulo),
@@ -172,7 +172,7 @@ pub fn cartao_de_resumo(
             Align2::RIGHT_CENTER,
             "›",
             FontId::proportional(18.0),
-            p.texto_fraco.lerp_to_gamma(p.destaque, t),
+            p.texto_fraco.lerp_to_gamma(p.destaque_em_texto(), t),
         );
     }
     let area = Rect::from_min_max(pos2(dentro.left(), dentro.top() + 24.0), dentro.max);
@@ -273,7 +273,7 @@ pub fn botao_grande(
                     Vec2::splat(22.0),
                 ),
                 icone,
-                cor_do_titulo.lerp_to_gamma(p.destaque, if primario { 0.0 } else { t }),
+                cor_do_titulo.lerp_to_gamma(p.destaque_em_texto(), if primario { 0.0 } else { t }),
             );
         }
         pintor.galley(
@@ -579,7 +579,7 @@ pub fn nota(ui: &mut Ui, texto: &str) {
 pub fn etiqueta(ui: &mut Ui, texto: &str, cor: Option<Color32>) {
     let p = tema::paleta(ui);
     let (fundo, letra) = match cor {
-        Some(cor) => (cor.gamma_multiply(0.18), cor),
+        Some(cor) => (cor.gamma_multiply(0.18), p.em_texto(cor)),
         None => (p.tecla, p.texto_fraco),
     };
     egui::Frame::new()
@@ -589,6 +589,12 @@ pub fn etiqueta(ui: &mut Ui, texto: &str, cor: Option<Color32>) {
         .show(ui, |ui| {
             ui.label(RichText::new(texto).small().strong().color(letra));
         });
+}
+
+/// Texto de aviso, em âmbar.
+pub fn aviso(ui: &mut Ui, texto: impl Into<String>) {
+    let cor = tema::paleta(ui).em_texto(tema::AMBAR);
+    ui.colored_label(cor, texto.into());
 }
 
 /// Chave liga/desliga.
@@ -678,7 +684,7 @@ pub fn item_de_navegacao(
     selecionado: bool,
     altura: f32,
 ) -> Response {
-    let p = tema::paleta(ui);
+    let p = tema::paleta(ui).barra();
     let largura = ui.available_width();
     // `altura` inclui o vão até o próximo item; a pílula fica com o resto.
     let corpo = (altura - VAO_ENTRE_ITENS).max(altura * 0.82);
@@ -696,22 +702,22 @@ pub fn item_de_navegacao(
     );
     let pintor = ui.painter();
     let fundo = p
-        .destaque
+        .realce
         .gamma_multiply(0.16 * t_sel + 0.08 * t_sobre * (1.0 - t_sel));
     pintor.rect_filled(rect, 12, fundo);
     if t_sel > 0.0 {
         let altura = 22.0 * t_sel;
         let barra =
             Rect::from_center_size(pos2(rect.left() + 3.0, rect.center().y), vec2(4.0, altura));
-        tema::brilho(pintor, barra.center(), 12.0, p.destaque, 0.5 * t_sel);
-        pintor.rect_filled(barra, 2, p.destaque);
+        tema::brilho(pintor, barra.center(), 12.0, p.marca, 0.5 * t_sel);
+        pintor.rect_filled(barra, 2, p.marca);
     }
     let cor = p.texto_fraco.lerp_to_gamma(p.texto, t_sel.max(t_sobre));
     crate::icones::desenhar(
         pintor,
         Rect::from_center_size(pos2(rect.left() + 29.0, rect.center().y), vec2(19.0, 19.0)),
         icone,
-        cor.lerp_to_gamma(p.destaque, t_sel),
+        cor.lerp_to_gamma(p.marca, t_sel),
     );
     pintor.text(
         pos2(rect.left() + 50.0, rect.center().y),
@@ -786,20 +792,21 @@ fn miniatura_do_aplicativo(pintor: &egui::Painter, m: Rect, a: &Paleta) {
     };
 
     // A barra da esquerda: três itens, o do meio aberto.
+    let b = a.barra();
     let barra = (m.width() * 0.24).clamp(34.0, 60.0);
     pintor.rect_filled(
         Rect::from_min_max(m.min, pos2(m.left() + barra, m.bottom())),
         0,
-        a.lateral,
+        b.fundo,
     );
     for (indice, aberto) in [false, true, false].into_iter().enumerate() {
         let y = m.top() + 10.0 + indice as f32 * 17.0;
         let item = Rect::from_min_size(pos2(m.left() + 5.0, y), vec2(barra - 10.0, 12.0));
         if aberto {
-            pintor.rect_filled(item, 4, a.destaque.gamma_multiply(0.22));
-            linha(item.left(), item.top() + 2.0, 2.5, 8.0, a.destaque);
+            pintor.rect_filled(item, 4, b.realce.gamma_multiply(0.22));
+            linha(item.left(), item.top() + 2.0, 2.5, 8.0, b.marca);
         }
-        let cor = if aberto { a.texto } else { a.texto_fraco };
+        let cor = if aberto { b.texto } else { b.texto_fraco };
         linha(
             item.left() + 7.0,
             item.center().y - 1.5,
