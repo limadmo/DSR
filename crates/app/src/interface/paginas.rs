@@ -164,7 +164,7 @@ impl Aplicativo {
         // No alto: no fim da página o aviso ficava atrás da barra de baixo.
         let sem_botoes = sem_os_botoes(self.desejado.para_jogos, estado);
         if sem_botoes {
-            ui.colored_label(tema::AMBAR, t.jogos_sem_os_botoes);
+            desenho::aviso(ui, t.jogos_sem_os_botoes);
         }
 
         self.mapa_do_controle(ui, estado);
@@ -1215,7 +1215,7 @@ impl Aplicativo {
             ui.add_space(6.0);
             match escolha {
                 ParaJogos::Nenhum if sem_os_botoes(escolha, estado) => {
-                    ui.colored_label(tema::AMBAR, t.jogos_sem_os_botoes);
+                    desenho::aviso(ui, t.jogos_sem_os_botoes);
                 }
                 ParaJogos::Nenhum => nota(ui, t.jogos_nota_real),
                 ParaJogos::Xbox360 => nota(ui, t.jogos_nota_xbox),

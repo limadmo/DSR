@@ -62,9 +62,9 @@ E mais:
 - **Pelo cabo:** mudo do microfone, saída de som (fone, alto-falante ou os dois) e volumes.
 - **Fica na bandeja do sistema**, pode abrir junto com o sistema e guarda os seus ajustes.
 
-### Cinco temas
+### Oito temas
 
-Seguir o sistema, claro, escuro, estilo PS5 e estilo Xbox.
+Seguir o sistema, claro, escuro, estilo PS5, estilo Xbox, estilo GTA 6, estilo GTA 6 claro e estilo Nintendo. Nos três últimos, o controle desenhado na tela muda junto. As cores e os desenhos são próprios, sem logotipo nem arte dos jogos.
 
 <p align="center">
   <img src="docs/imagens/temas.png" alt="O aplicativo nos temas escuro, claro e estilo Xbox">
@@ -226,4 +226,4 @@ Os controles virtuais usam bytes de descritores e de respostas do [DSZ](https://
 
 MIT: o texto está no arquivo [LICENSE](LICENSE). Ela não dá direito de usar o nome DSR como marca de outro produto. A fonte Geist, em `docs/layout`, segue a licença dela, que está ao lado do arquivo.
 
-PlayStation, PS5 e DualSense são marcas da Sony Interactive Entertainment; Xbox é marca da Microsoft. Este projeto não tem ligação com nenhuma das duas.
+PlayStation, PS5 e DualSense são marcas da Sony Interactive Entertainment; Xbox é marca da Microsoft; Grand Theft Auto e GTA são marcas da Take-Two Interactive; Nintendo e Nintendo Switch são marcas da Nintendo. Este projeto não tem ligação com nenhuma delas.

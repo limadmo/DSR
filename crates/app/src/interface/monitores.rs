@@ -218,7 +218,8 @@ impl Aplicativo {
         };
         self.cabecalho_dos_monitores(ui, &cenas, &situacao);
         peca_que_some(ui, situacao.perguntando, |ui| {
-            ui.colored_label(tema::AMBAR, RichText::new(t.responda_no_aviso).strong());
+            let cor = tema::paleta(ui).em_texto(tema::AMBAR);
+            ui.colored_label(cor, RichText::new(t.responda_no_aviso).strong());
             ui.add_space(8.0);
         });
         self.cartoes_das_cenas(ui, &cenas, &situacao);
@@ -701,14 +702,15 @@ fn som_na_direita(ui: &Ui, direita: egui::Pos2, limite: f32, texto: &str) {
 /// Uma etiqueta que termina em `direita`. Devolve onde ela começa.
 fn etiqueta_na_direita(ui: &Ui, direita: egui::Pos2, texto: &str, cor: egui::Color32) -> f32 {
     let pintor = ui.painter();
-    let galeria = pintor.layout_no_wrap(texto.to_owned(), FontId::proportional(12.0), cor);
+    let letra = tema::paleta(ui).em_texto(cor);
+    let galeria = pintor.layout_no_wrap(texto.to_owned(), FontId::proportional(12.0), letra);
     let tamanho = galeria.size() + vec2(16.0, 6.0);
     let area = Rect::from_min_size(
         pos2(direita.x - tamanho.x, direita.y - tamanho.y / 2.0),
         tamanho,
     );
     pintor.rect_filled(area, tamanho.y / 2.0, cor.gamma_multiply(0.18));
-    pintor.galley(area.min + vec2(8.0, 3.0), galeria, cor);
+    pintor.galley(area.min + vec2(8.0, 3.0), galeria, letra);
     area.left()
 }
 
@@ -1333,6 +1335,16 @@ mod testes {
         assert_eq!(mesa, situacao.computador.mesa_de_agora());
     }
 
+    /// Os pedidos da tela, com o de olhar os monitores na frente. Ele só sai
+    /// no sistema que tem a troca de monitores.
+    fn depois_de_olhar<const N: usize>(pedidos: [DaTela; N]) -> Vec<DaTela> {
+        TEM_MONITORES
+            .then_some(DaTela::Olhar(true))
+            .into_iter()
+            .chain(pedidos)
+            .collect()
+    }
+
     #[test]
     fn com_o_mouse_o_primeiro_clique_escolhe_e_o_segundo_troca() {
         let mut situacao = situacao();
@@ -1356,7 +1368,7 @@ mod testes {
                 _ => None,
             })
             .collect();
-        assert_eq!(trocas, [DaTela::Olhar(true), DaTela::Ir(SOFA)]);
+        assert_eq!(trocas, depois_de_olhar([DaTela::Ir(SOFA)]));
     }
 
     /// Sem isto, quem está com o controle perde o lugar a cada troca.
@@ -1452,7 +1464,7 @@ mod testes {
                     _ => None,
                 })
                 .next_back(),
-            Some(true),
+            TEM_MONITORES.then_some(true),
             "o residente segue olhando os monitores"
         );
     }
@@ -1519,13 +1531,12 @@ mod testes {
             .collect();
         assert_eq!(
             pedidos,
-            [
-                DaTela::Olhar(true),
+            depois_de_olhar([
                 DaTela::NaPergunta(NaPergunta::Focar(true)),
                 DaTela::NaPergunta(NaPergunta::Focar(false)),
                 DaTela::NaPergunta(NaPergunta::Escolher),
                 DaTela::NaPergunta(NaPergunta::Voltar),
-            ]
+            ])
         );
     }
 
