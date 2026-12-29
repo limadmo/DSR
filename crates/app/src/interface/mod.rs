@@ -28,6 +28,7 @@
 
 pub mod aviso;
 mod cena;
+mod congelado;
 mod ligacao;
 mod monitores;
 mod navegacao;
@@ -366,6 +367,9 @@ pub struct Aplicativo {
     lado_da_vibracao: f32,
     /// O controle em 3D.
     vista3d: controle3d::Vista,
+    /// O que o controle mostrou por último, para a tela não se esvaziar
+    /// quando ele desconecta.
+    ultimo: congelado::Ultimo,
     /// Leituras dos sensores dos últimos segundos, para o gráfico.
     historico_dos_sensores: sensores::Historico,
     /// Por que o ícone da bandeja não apareceu. Sem ícone, fechar a janela
@@ -494,6 +498,7 @@ impl Aplicativo {
             vibrando_ate: 0.0,
             lado_da_vibracao: 0.0,
             vista3d: controle3d::Vista::nova(cc),
+            ultimo: congelado::Ultimo::default(),
             historico_dos_sensores: sensores::Historico::default(),
             aviso_da_bandeja: ola.aviso_da_bandeja,
             demonstracao,
@@ -846,7 +851,7 @@ impl Aplicativo {
 
     /// A primeira ação da página: recebe o foco quando a página abre.
     fn foco_inicial(&mut self, resposta: &egui::Response) {
-        if self.foco_pedido == Foco::Primeiro {
+        if self.foco_pedido == Foco::Primeiro && resposta.enabled() {
             resposta.request_focus();
             self.foco_pedido = Foco::Nenhum;
         }
@@ -1439,6 +1444,7 @@ impl eframe::App for Aplicativo {
         let estado = self.ligacao.estado();
         let agora = ui.input(|i| i.time);
         self.acompanhar(&estado, agora);
+        self.ultimo.acompanhar(&estado);
         // Com o controle em uso e a janela em foco, cada quadro da tela: o
         // serviço avisa das teclas no máximo 30 vezes por segundo, e a tela
         // mostra mais.
@@ -1483,6 +1489,12 @@ impl eframe::App for Aplicativo {
             .show_separator_line(false)
             .frame(faixa(10, 12).fill(p.fundo_base.gamma_multiply(0.6)))
             .show(ui, |ui| self.rodape(ui, &estado));
+        // Daqui em diante, só o conteúdo das páginas.
+        let estado = self.ultimo.para_mostrar(estado);
+        if self.pagina == Pagina::Luz && !congelado::ligado(&estado) {
+            // A paleta de "Outra cor" aberta continuaria mudando a cor.
+            egui::Popup::close_all(ui.ctx());
+        }
         let centro = egui::CentralPanel::default()
             .frame(egui::Frame::new().inner_margin(egui::Margin {
                 left: margem,

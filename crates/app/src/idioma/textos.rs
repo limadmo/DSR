@@ -192,7 +192,6 @@ textos! {
 
     // Som.
     som_ajuda,
-    som_sem_controle,
     fone_conectado,
     sem_fone,
     microfone_externo_conectado,

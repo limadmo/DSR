@@ -170,7 +170,6 @@ pub const EN: Textos = Textos {
     botao_direito: "right button",
 
     som_ajuda: "The controller's microphone, headphones and speaker.",
-    som_sem_controle: "The sound settings show up when the controller is connected.",
     fone_conectado: "Headphones connected",
     sem_fone: "No headphones",
     microfone_externo_conectado: "External microphone connected",
