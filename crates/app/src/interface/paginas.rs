@@ -8,6 +8,7 @@ use ds_nucleo::Transporte;
 use ds_nucleo::saida::{Cor, SaidaDeAudio};
 use ds_nucleo::toque::{SENSIBILIDADE_MAXIMA, SENSIBILIDADE_MINIMA};
 
+use super::congelado::ligado;
 use super::{Aplicativo, QUADRO_DA_ANIMACAO, nome_do_estado_da_bateria};
 use crate::canal::ParaOResidente;
 use crate::controle_virtual::{self, ParaJogos, Situacao as SituacaoDoVirtual};
@@ -20,7 +21,7 @@ use crate::inicio;
 use crate::luz::EfeitoDeLuz;
 use crate::preferencias::{self, Modo};
 use crate::sensores::Leitura;
-use crate::servico::{Conexao, Desejado, Estado, SituacaoDoSom, nome_do_transporte};
+use crate::servico::{Aparelho, Conexao, Desejado, Estado, SituacaoDoSom, nome_do_transporte};
 use crate::som_do_pc::{self, VOLUME_MAXIMO};
 use crate::tema::{self, Tema};
 
@@ -35,6 +36,8 @@ const ESQUERDO_NO_TESTE: u8 = 80;
 const DIREITO_NO_TESTE: u8 = 255;
 /// Menor largura de uma coluna de cartões; abaixo dela, os cartões empilham.
 const MENOR_COLUNA: f32 = 300.0;
+/// Opacidade de uma página travada por falta de controle.
+const OPACIDADE_DO_TRAVADO: f32 = 0.7;
 /// Quantos segundos o gráfico dos sensores mostra.
 const JANELA_DO_GRAFICO: f64 = 6.0;
 
@@ -53,32 +56,30 @@ fn cores_prontas() -> [(&'static str, [u8; 3]); 8] {
     ]
 }
 
-/// Mostra o aviso de "sem controle" e diz se há controle conectado.
-fn conectado(ui: &mut Ui, estado: &Estado) -> bool {
-    let t = t();
-    match &estado.conexao {
-        Conexao::Conectado(_) => true,
-        Conexao::Procurando => {
-            cartao(ui, "", |ui| {
-                ui.horizontal(|ui| {
-                    desenho::girador(ui);
-                    ui.label(RichText::new(t.procurando_o_dualsense).strong().size(17.0));
-                });
-                nota(ui, t.como_ligar_o_controle);
-                if let Some(erro) = &estado.ultimo_erro {
-                    desenho::aviso(ui, com(t.ultimo_problema, &[erro]));
-                }
-            });
-            ui.add_space(12.0);
-            false
-        }
-        Conexao::SemHid(erro) => {
-            cartao(ui, t.sistema_nao_deixou, |ui| {
-                desenho::aviso(ui, erro);
-            });
-            ui.add_space(12.0);
-            false
-        }
+/// O começo de uma página de ajustes do controle: sem controle, ela fica como
+/// estava, só que travada (dono, 29/12/2026).
+fn travar_sem_controle(ui: &mut Ui, estado: &Estado) {
+    aviso_do_sistema(ui, estado);
+    travar_se(ui, !ligado(estado));
+}
+
+/// Trava as peças de `ui`, sem apagar tanto quanto o egui: o que está
+/// congelado continua fácil de ler.
+fn travar_se(ui: &mut Ui, travado: bool) {
+    if travado {
+        ui.visuals_mut().disabled_alpha = OPACIDADE_DO_TRAVADO;
+        ui.disable();
+    }
+}
+
+/// O cartão de quando o sistema não deixa falar com controles: aí não basta
+/// ligar o controle. A falta dele quem conta é a faixa do alto.
+fn aviso_do_sistema(ui: &mut Ui, estado: &Estado) {
+    if let Conexao::SemHid(erro) = &estado.conexao {
+        cartao(ui, t().sistema_nao_deixou, |ui| {
+            desenho::aviso(ui, erro);
+        });
+        ui.add_space(12.0);
     }
 }
 
@@ -139,12 +140,12 @@ enum PedidoDaJanela {
     Encerrar,
 }
 
-/// Os jogos comuns ficam sem os botões do controle que está ligado?
-fn sem_os_botoes(escolha: ParaJogos, estado: &Estado) -> bool {
-    let transporte = match &estado.conexao {
-        Conexao::Conectado(aparelho) if !aparelho.imaginario => Some(aparelho.transporte),
-        _ => None,
-    };
+/// Os jogos comuns ficam sem os botões do controle que está ligado, ou do
+/// último que esteve?
+fn sem_os_botoes(escolha: ParaJogos, aparelho: Option<&Aparelho>) -> bool {
+    let transporte = aparelho
+        .filter(|aparelho| !aparelho.imaginario)
+        .map(|aparelho| aparelho.transporte);
     controle_virtual::jogos_sem_os_botoes(
         escolha,
         transporte,
@@ -157,12 +158,12 @@ impl Aplicativo {
     pub(super) fn pagina_inicio(&mut self, ui: &mut Ui, estado: &Estado) {
         let t = t();
         desenho::cabecalho(ui, t.tela_inicio, "");
-        conectado(ui, estado);
+        aviso_do_sistema(ui, estado);
         if let Some(aviso) = &self.aviso_da_bandeja {
             desenho::aviso(ui, com(t.sem_icone_na_bandeja, &[aviso]));
         }
         // No alto: no fim da página o aviso ficava atrás da barra de baixo.
-        let sem_botoes = sem_os_botoes(self.desejado.para_jogos, estado);
+        let sem_botoes = sem_os_botoes(self.desejado.para_jogos, self.ultimo.aparelho());
         if sem_botoes {
             desenho::aviso(ui, t.jogos_sem_os_botoes);
         }
@@ -214,6 +215,8 @@ impl Aplicativo {
         desenho::cabecalho(ui, t.tela_atalhos, t.atalhos_ajuda);
         let mut mudou = false;
         cartao(ui, "", |ui| {
+            // São ajustes do controle; o resto do menu é da janela.
+            travar_se(ui, !ligado(estado));
             mudou |= desenho::linha_com_chave(
                 ui,
                 t.touchpad_como_mouse,
@@ -311,10 +314,7 @@ impl Aplicativo {
     pub(super) fn pagina_controle(&mut self, ui: &mut Ui, estado: &Estado) {
         // O aparelho fica na linha do título, à direita. A bateria fica no
         // resumo, embaixo.
-        let aparelho = match &estado.conexao {
-            Conexao::Conectado(aparelho) => Some(aparelho),
-            _ => None,
-        };
+        let aparelho = self.ultimo.aparelho();
         let t = t();
         desenho::cabecalho_com_lado(ui, t.tela_controle, t.testar_ajuda, |ui| {
             let Some(aparelho) = aparelho else {
@@ -336,7 +336,8 @@ impl Aplicativo {
             }
             ui.label(RichText::new(aparelho.nome).size(18.0).strong());
         });
-        let ligado = conectado(ui, estado);
+        aviso_do_sistema(ui, estado);
+        let ligado = ligado(estado);
         let agora = ui.input(|i| i.time);
         let p = tema::paleta(ui);
         if let Some(aviso) = &self.aviso_da_bandeja {
@@ -346,9 +347,13 @@ impl Aplicativo {
         // O movimento, ao vivo: o gráfico e a inclinação andam sozinhos, porque
         // o serviço não avisa a cada leitura dos sensores. Com o controle
         // sendo mexido, cada quadro conta.
-        let movimento = estado.movimento.filter(|_| estado.entrada.is_some());
-        let zerando = movimento.is_some_and(|m| m.zerando);
-        if let Some(movimento) = movimento {
+        // Sem controle, ficam a última leitura e o gráfico, parados.
+        let ao_vivo = estado
+            .movimento
+            .filter(|_| ligado && estado.entrada.is_some());
+        let movimento = estado.movimento.unwrap_or_default();
+        let zerando = movimento.zerando;
+        if let Some(movimento) = ao_vivo {
             self.historico_dos_sensores
                 .guardar(agora, movimento.leitura, JANELA_DO_GRAFICO);
             if movimento.leitura.em_movimento() {
@@ -356,8 +361,6 @@ impl Aplicativo {
             } else {
                 desenho::animar_medidor(ui.ctx());
             }
-        } else {
-            self.historico_dos_sensores.limpar();
         }
 
         // O controle em 3D, solto no fundo: gira até a tecla apertada e
@@ -378,7 +381,7 @@ impl Aplicativo {
                 leds_de_jogador: self.desejado.leds_de_jogador,
                 led_do_mudo: self.desejado.microfone_no_mudo,
                 botao_xbox: false,
-                inclinacao: movimento.map_or([0.0; 2], |m| m.inclinacao),
+                inclinacao: movimento.inclinacao,
                 tremor,
                 lado_do_tremor: self.lado_da_vibracao,
                 largura_maxima: 640.0,
@@ -391,24 +394,22 @@ impl Aplicativo {
         // 3D. A linha de fora limita a altura; sem ela, a de dentro ocuparia o
         // resto da página.
         ui.horizontal(|ui| {
-            if let Some(movimento) = movimento {
-                let [frente, lados] = movimento.inclinacao.map(f32::to_degrees);
-                for (nome, angulo) in [(t.inclinacao_frente, frente), (t.inclinacao_lados, lados)] {
-                    // Sem "-0°": perto de zero, é zero.
-                    let angulo = if angulo.abs() < 0.5 { 0.0 } else { angulo };
-                    ui.label(RichText::new(nome).color(p.texto_fraco));
-                    ui.label(
-                        RichText::new(format!("{angulo:>+4.0}°"))
-                            .monospace()
-                            .size(18.0)
-                            .color(p.texto),
-                    );
-                    ui.add_space(10.0);
-                }
+            let [frente, lados] = movimento.inclinacao.map(f32::to_degrees);
+            for (nome, angulo) in [(t.inclinacao_frente, frente), (t.inclinacao_lados, lados)] {
+                // Sem "-0°": perto de zero, é zero.
+                let angulo = if angulo.abs() < 0.5 { 0.0 } else { angulo };
+                ui.label(RichText::new(nome).color(p.texto_fraco));
+                ui.label(
+                    RichText::new(format!("{angulo:>+4.0}°"))
+                        .monospace()
+                        .size(18.0)
+                        .color(p.texto),
+                );
+                ui.add_space(10.0);
             }
             let rotulo = if zerando { t.zerando } else { t.zerar };
             if ui
-                .add_enabled(movimento.is_some() && !zerando, egui::Button::new(rotulo))
+                .add_enabled(ao_vivo.is_some() && !zerando, egui::Button::new(rotulo))
                 .on_hover_text(t.zerar_ajuda)
                 .clicked()
             {
@@ -441,15 +442,20 @@ impl Aplicativo {
         if zerando {
             nota(ui, t.deixe_parado);
         }
-        if let Some(movimento) = movimento {
-            let calibrado =
-                matches!(&estado.conexao, Conexao::Conectado(a) if a.calibrado || a.imaginario);
-            if !calibrado {
-                nota(ui, t.sem_calibracao);
-            }
-            ui.add_space(12.0);
-            self.graficos_do_movimento(ui, movimento.leitura, agora);
+        let calibrado = self
+            .ultimo
+            .aparelho()
+            .is_none_or(|a| a.calibrado || a.imaginario);
+        if !calibrado {
+            nota(ui, t.sem_calibracao);
         }
+        ui.add_space(12.0);
+        let ate = if ao_vivo.is_some() {
+            agora
+        } else {
+            self.historico_dos_sensores.ultima().unwrap_or(agora)
+        };
+        self.graficos_do_movimento(ui, movimento.leitura, ate);
 
         ui.add_space(16.0);
         self.resumo(ui, estado, cor_da_luz);
@@ -494,6 +500,7 @@ impl Aplicativo {
         let luz = self.desejado.luz;
         let gatilhos = self.gatilhos;
         let mouse = self.mouse_ligado;
+        let ligado = ligado(estado);
         let bateria = estado
             .entrada
             .as_ref()
@@ -551,7 +558,11 @@ impl Aplicativo {
                                     .color(p.em_texto(desenho::cor_da_carga(percentual))),
                             );
                         });
-                        ui.label(detalhe(nome_do_estado_da_bateria(situacao)));
+                        ui.label(detalhe(if ligado {
+                            nome_do_estado_da_bateria(situacao)
+                        } else {
+                            t.sem_controle
+                        }));
                     } else {
                         ui.label(valor("—"));
                         ui.label(detalhe(t.sem_controle));
@@ -562,6 +573,7 @@ impl Aplicativo {
     }
 
     pub(super) fn pagina_luz(&mut self, ui: &mut Ui, estado: &Estado) {
+        travar_sem_controle(ui, estado);
         let padrao = Desejado::PADRAO;
         let no_padrao = self.desejado.luz == padrao.luz
             && self.desejado.leds_de_jogador == padrao.leds_de_jogador;
@@ -712,6 +724,7 @@ impl Aplicativo {
     }
 
     pub(super) fn pagina_gatilhos(&mut self, ui: &mut Ui, estado: &Estado) {
+        travar_sem_controle(ui, estado);
         // O mesmo botão da Luz, no mesmo lugar: restaura o que vem de fábrica,
         // os dois gatilhos soltos.
         let no_padrao = self
@@ -735,7 +748,7 @@ impl Aplicativo {
         let cursos = estado
             .entrada
             .as_ref()
-            .map(|e| [e.gatilho_esquerdo, e.gatilho_direito]);
+            .map_or([0; 2], |e| [e.gatilho_esquerdo, e.gatilho_direito]);
         desenho::colunas_ou_empilhadas(ui, 2, MENOR_COLUNA, |coluna, indice| {
             let nome = if indice == 0 { "L2" } else { "R2" };
             let Some(escolha) = self.gatilhos.get_mut(indice) else {
@@ -776,7 +789,7 @@ impl Aplicativo {
                     }
                 }
                 escolha.corrigir();
-                if let Some(curso) = cursos.and_then(|c| c.get(indice).copied()) {
+                if let Some(curso) = cursos.get(indice).copied() {
                     ui.add_space(4.0);
                     let fracao = desenho::animar_valor(
                         ui,
@@ -804,12 +817,10 @@ impl Aplicativo {
 
     pub(super) fn pagina_touchpad(&mut self, ui: &mut Ui, estado: &Estado) {
         let t = t();
+        travar_sem_controle(ui, estado);
         desenho::cabecalho(ui, t.tela_touchpad, t.touchpad_ajuda);
         let mut mudou = false;
         let imaginario = matches!(&estado.conexao, Conexao::Conectado(a) if a.imaginario);
-        // Sem controle, o aviso diz o que falta. Os ajustes seguem à mão: valem
-        // quando o controle voltar.
-        conectado(ui, estado);
 
         cartao(ui, "", |ui| {
             mudou |= desenho::linha_com_chave(
@@ -830,7 +841,7 @@ impl Aplicativo {
         cartao(ui, t.ao_vivo, |ui| {
             let clicado = estado.entrada.as_ref().is_some_and(|e| e.botoes.touchpad());
             desenho::touchpad(ui, &self.rastros, clicado, 560.0);
-            if estado.entrada.is_none() {
+            if !ligado(estado) {
                 nota(ui, t.sem_controle_conectado);
             } else if imaginario {
                 nota(ui, t.touchpad_demo_dedos);
@@ -885,40 +896,32 @@ impl Aplicativo {
 
     pub(super) fn pagina_audio(&mut self, ui: &mut Ui, estado: &Estado) {
         let t = t();
+        travar_sem_controle(ui, estado);
         desenho::cabecalho(ui, t.tela_audio, t.som_ajuda);
-        if !conectado(ui, estado) {
-            return;
-        }
-        let Conexao::Conectado(aparelho) = &estado.conexao else {
-            return;
-        };
-        let bluetooth = aparelho.transporte == Transporte::Bluetooth;
-        if let Some(entrada) = &estado.entrada {
-            cartao(ui, "", |ui| {
-                ui.horizontal(|ui| {
-                    let cor = |v: bool| if v { Some(tema::VERDE) } else { None };
-                    etiqueta(
-                        ui,
-                        if entrada.fone_conectado {
-                            t.fone_conectado
-                        } else {
-                            t.sem_fone
-                        },
-                        cor(entrada.fone_conectado),
-                    );
-                    etiqueta(
-                        ui,
-                        if entrada.microfone_conectado {
-                            t.microfone_externo_conectado
-                        } else {
-                            t.sem_microfone_externo
-                        },
-                        cor(entrada.microfone_conectado),
-                    );
-                });
+        let bluetooth = self.ultimo.transporte() == Transporte::Bluetooth;
+        let entrada = estado.entrada.as_ref();
+        let fone = entrada.is_some_and(|e| e.fone_conectado);
+        let microfone = entrada.is_some_and(|e| e.microfone_conectado);
+        cartao(ui, "", |ui| {
+            ui.horizontal(|ui| {
+                let cor = |v: bool| if v { Some(tema::VERDE) } else { None };
+                etiqueta(
+                    ui,
+                    if fone { t.fone_conectado } else { t.sem_fone },
+                    cor(fone),
+                );
+                etiqueta(
+                    ui,
+                    if microfone {
+                        t.microfone_externo_conectado
+                    } else {
+                        t.sem_microfone_externo
+                    },
+                    cor(microfone),
+                );
             });
-            ui.add_space(12.0);
-        }
+        });
+        ui.add_space(12.0);
 
         let mut mudou = false;
         cartao(ui, t.microfone, |ui| {
@@ -1132,8 +1135,8 @@ impl Aplicativo {
     /// como desfazer. Nenhum driver liga sozinho: o padrão é o controle real.
     pub(super) fn pagina_jogar(&mut self, ui: &mut Ui, estado: &Estado) {
         let t = t();
+        travar_sem_controle(ui, estado);
         desenho::cabecalho(ui, t.tela_jogar, t.jogos_ajuda);
-        conectado(ui, estado);
         let antes = self.desejado.para_jogos;
         desenho::colunas_ou_empilhadas(ui, 2, MENOR_COLUNA, |coluna, indice| {
             if indice == 0 {
@@ -1214,7 +1217,7 @@ impl Aplicativo {
             passo(ui, "3", t.o_jogo_ve, visto);
             ui.add_space(6.0);
             match escolha {
-                ParaJogos::Nenhum if sem_os_botoes(escolha, estado) => {
+                ParaJogos::Nenhum if sem_os_botoes(escolha, self.ultimo.aparelho()) => {
                     desenho::aviso(ui, t.jogos_sem_os_botoes);
                 }
                 ParaJogos::Nenhum => nota(ui, t.jogos_nota_real),

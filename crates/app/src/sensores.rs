@@ -219,9 +219,9 @@ impl Historico {
         }
     }
 
-    /// Esquece tudo (controle desligado).
-    pub fn limpar(&mut self) {
-        self.amostras.clear();
+    /// O instante da leitura mais nova.
+    pub fn ultima(&self) -> Option<f64> {
+        self.amostras.back().map(|(quando, _)| *quando)
     }
 
     /// As leituras, da mais velha à mais nova.
@@ -334,7 +334,6 @@ mod testes {
         }
         let primeira = h.amostras().next().map(|(t, _)| *t);
         assert!(primeira.is_some_and(|t| t >= 4.9 - 1e-9));
-        h.limpar();
-        assert_eq!(h.amostras().count(), 0);
+        assert!(h.ultima().is_some_and(|t| perto(t as f32, 9.9)));
     }
 }

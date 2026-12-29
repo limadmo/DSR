@@ -28,6 +28,7 @@
 
 pub mod aviso;
 mod cena;
+mod congelado;
 mod ligacao;
 mod monitores;
 mod navegacao;
@@ -49,7 +50,7 @@ use crate::desenho::{self, Rastros, TeclaDeFace};
 use crate::gatilhos::EscolhaDeGatilho;
 use crate::guardados::{self, Guardados};
 use crate::icones::Icone;
-use crate::idioma::{self, Idioma, Textos, t};
+use crate::idioma::{self, Idioma, Textos, com, t};
 use crate::inicio;
 use crate::preferencias::{self, Modo};
 use crate::sensores;
@@ -366,6 +367,9 @@ pub struct Aplicativo {
     lado_da_vibracao: f32,
     /// O controle em 3D.
     vista3d: controle3d::Vista,
+    /// O que o controle mostrou por último, para a tela não se esvaziar
+    /// quando ele desconecta.
+    ultimo: congelado::Ultimo,
     /// Leituras dos sensores dos últimos segundos, para o gráfico.
     historico_dos_sensores: sensores::Historico,
     /// Por que o ícone da bandeja não apareceu. Sem ícone, fechar a janela
@@ -494,6 +498,7 @@ impl Aplicativo {
             vibrando_ate: 0.0,
             lado_da_vibracao: 0.0,
             vista3d: controle3d::Vista::nova(cc),
+            ultimo: congelado::Ultimo::default(),
             historico_dos_sensores: sensores::Historico::default(),
             aviso_da_bandeja: ola.aviso_da_bandeja,
             demonstracao,
@@ -846,7 +851,7 @@ impl Aplicativo {
 
     /// A primeira ação da página: recebe o foco quando a página abre.
     fn foco_inicial(&mut self, resposta: &egui::Response) {
-        if self.foco_pedido == Foco::Primeiro {
+        if self.foco_pedido == Foco::Primeiro && resposta.enabled() {
             resposta.request_focus();
             self.foco_pedido = Foco::Nenhum;
         }
@@ -1251,8 +1256,12 @@ fn situacao(ui: &mut egui::Ui, estado: &Estado, demonstracao: bool) {
             }
         }
         Conexao::Procurando => {
-            ui.label(RichText::new(t().controle_desconectado).strong());
-            desenho::ponto(ui, tema::AMBAR, true);
+            // A procura segue por trás, a cada segundo. Como ligar o controle
+            // e o último problema ficam sob o mouse, sem tomar a página.
+            let ajuda = ajuda_para_ligar(estado.ultimo_erro.as_deref());
+            ui.label(RichText::new(t().controle_desconectado).strong())
+                .on_hover_text(ajuda);
+            desenho::ponto(ui, tema::VERMELHO, true);
             if demonstracao {
                 desenho::etiqueta(ui, t().demonstracao, Some(tema::AMBAR));
             }
@@ -1262,6 +1271,21 @@ fn situacao(ui: &mut egui::Ui, estado: &Estado, demonstracao: bool) {
             desenho::ponto(ui, tema::VERMELHO, false);
         }
     }
+}
+
+/// O que se lê com o mouse sobre "Controle desconectado": como ligar e, se
+/// houve, o último problema.
+fn ajuda_para_ligar(ultimo_erro: Option<&str>) -> String {
+    let t = t();
+    let mut ajuda = format!(
+        "{}\n\n{}",
+        t.procurando_o_dualsense, t.como_ligar_o_controle
+    );
+    if let Some(erro) = ultimo_erro {
+        ajuda.push_str("\n\n");
+        ajuda.push_str(&com(t.ultimo_problema, &[&erro]));
+    }
+    ajuda
 }
 
 fn nome_do_estado_da_bateria(estado: EstadoDaBateria) -> &'static str {
@@ -1420,6 +1444,7 @@ impl eframe::App for Aplicativo {
         let estado = self.ligacao.estado();
         let agora = ui.input(|i| i.time);
         self.acompanhar(&estado, agora);
+        self.ultimo.acompanhar(&estado);
         // Com o controle em uso e a janela em foco, cada quadro da tela: o
         // serviço avisa das teclas no máximo 30 vezes por segundo, e a tela
         // mostra mais.
@@ -1464,6 +1489,12 @@ impl eframe::App for Aplicativo {
             .show_separator_line(false)
             .frame(faixa(10, 12).fill(p.fundo_base.gamma_multiply(0.6)))
             .show(ui, |ui| self.rodape(ui, &estado));
+        // Daqui em diante, só o conteúdo das páginas.
+        let estado = self.ultimo.para_mostrar(estado);
+        if self.pagina == Pagina::Luz && !congelado::ligado(&estado) {
+            // A paleta de "Outra cor" aberta continuaria mudando a cor.
+            egui::Popup::close_all(ui.ctx());
+        }
         let centro = egui::CentralPanel::default()
             .frame(egui::Frame::new().inner_margin(egui::Margin {
                 left: margem,
@@ -1612,6 +1643,15 @@ impl eframe::App for Aplicativo {
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn a_ajuda_do_desconectado_diz_como_ligar_e_o_ultimo_problema() {
+        let sem_erro = ajuda_para_ligar(None);
+        assert!(sem_erro.contains(t().como_ligar_o_controle));
+        let com_erro = ajuda_para_ligar(Some("sem permissão"));
+        assert!(com_erro.starts_with(&sem_erro));
+        assert!(com_erro.ends_with(&com(t().ultimo_problema, &[&"sem permissão"])));
+    }
 
     #[test]
     fn a_janela_amplia_conforme_cresce_e_nunca_encolhe() {

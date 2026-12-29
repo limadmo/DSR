@@ -156,6 +156,26 @@ pub struct Entrada {
 }
 
 impl Entrada {
+    /// O mesmo controle largado: analógicos no centro, e nenhuma tecla,
+    /// gatilho ou dedo. A bateria, o fone e os sensores ficam como estavam.
+    #[must_use]
+    pub fn largada(mut self) -> Self {
+        let centro = Analogico { x: 128, y: 128 };
+        self.analogico_esquerdo = centro;
+        self.analogico_direito = centro;
+        self.gatilho_esquerdo = 0;
+        self.gatilho_direito = 0;
+        self.direcional = Direcional::Neutro;
+        self.botoes = Botoes {
+            // O direcional divide o primeiro byte com os botões: 8 é neutro.
+            bits: [8, 0, 0],
+        };
+        for toque in &mut self.toques {
+            toque.ativo = false;
+        }
+        self
+    }
+
     fn do_corpo(
         transporte: Transporte,
         contador_do_bluetooth: Option<u8>,
@@ -545,6 +565,20 @@ mod testes {
         let e = interpretar(&quadro_usb()).unwrap();
         assert_eq!(e.transporte, Transporte::Usb);
         conferir_campos(&e);
+    }
+
+    #[test]
+    fn largada_solta_as_teclas_e_guarda_o_resto() {
+        let antes = interpretar(&quadro_usb()).unwrap();
+        let depois = antes.largada();
+        assert_eq!(depois.direcional, Direcional::Neutro);
+        assert_eq!(depois.botoes.bits, [8, 0, 0]);
+        assert_eq!([depois.gatilho_esquerdo, depois.gatilho_direito], [0, 0]);
+        assert!(depois.toques.iter().all(|toque| !toque.ativo));
+        assert_eq!(depois.bateria, antes.bateria);
+        assert_eq!(depois.fone_conectado, antes.fone_conectado);
+        assert_eq!(depois.microfone_conectado, antes.microfone_conectado);
+        assert_eq!(depois.giroscopio, antes.giroscopio);
     }
 
     #[test]

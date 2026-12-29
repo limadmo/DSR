@@ -191,6 +191,7 @@ impl Aplicativo {
         nova.aviso_do_modo = self.aviso_do_modo;
         nova.desejado = self.desejado;
         nova.audio = self.audio;
+        nova.ultimo = self.ultimo;
         nova.lado_da_vibracao = self.lado_da_vibracao;
         nova.vista3d = self.vista3d.em_outra_janela(cc);
         nova.manter_na_bandeja = self.manter_na_bandeja;
