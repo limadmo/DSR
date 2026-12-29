@@ -49,7 +49,7 @@ use crate::desenho::{self, Rastros, TeclaDeFace};
 use crate::gatilhos::EscolhaDeGatilho;
 use crate::guardados::{self, Guardados};
 use crate::icones::Icone;
-use crate::idioma::{self, Idioma, Textos, t};
+use crate::idioma::{self, Idioma, Textos, com, t};
 use crate::inicio;
 use crate::preferencias::{self, Modo};
 use crate::sensores;
@@ -1251,8 +1251,12 @@ fn situacao(ui: &mut egui::Ui, estado: &Estado, demonstracao: bool) {
             }
         }
         Conexao::Procurando => {
-            ui.label(RichText::new(t().controle_desconectado).strong());
-            desenho::ponto(ui, tema::AMBAR, true);
+            // A procura segue por trás, a cada segundo. Como ligar o controle
+            // e o último problema ficam sob o mouse, sem tomar a página.
+            let ajuda = ajuda_para_ligar(estado.ultimo_erro.as_deref());
+            ui.label(RichText::new(t().controle_desconectado).strong())
+                .on_hover_text(ajuda);
+            desenho::ponto(ui, tema::VERMELHO, true);
             if demonstracao {
                 desenho::etiqueta(ui, t().demonstracao, Some(tema::AMBAR));
             }
@@ -1262,6 +1266,21 @@ fn situacao(ui: &mut egui::Ui, estado: &Estado, demonstracao: bool) {
             desenho::ponto(ui, tema::VERMELHO, false);
         }
     }
+}
+
+/// O que se lê com o mouse sobre "Controle desconectado": como ligar e, se
+/// houve, o último problema.
+fn ajuda_para_ligar(ultimo_erro: Option<&str>) -> String {
+    let t = t();
+    let mut ajuda = format!(
+        "{}\n\n{}",
+        t.procurando_o_dualsense, t.como_ligar_o_controle
+    );
+    if let Some(erro) = ultimo_erro {
+        ajuda.push_str("\n\n");
+        ajuda.push_str(&com(t.ultimo_problema, &[&erro]));
+    }
+    ajuda
 }
 
 fn nome_do_estado_da_bateria(estado: EstadoDaBateria) -> &'static str {
@@ -1612,6 +1631,15 @@ impl eframe::App for Aplicativo {
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn a_ajuda_do_desconectado_diz_como_ligar_e_o_ultimo_problema() {
+        let sem_erro = ajuda_para_ligar(None);
+        assert!(sem_erro.contains(t().como_ligar_o_controle));
+        let com_erro = ajuda_para_ligar(Some("sem permissão"));
+        assert!(com_erro.starts_with(&sem_erro));
+        assert!(com_erro.ends_with(&com(t().ultimo_problema, &[&"sem permissão"])));
+    }
 
     #[test]
     fn a_janela_amplia_conforme_cresce_e_nunca_encolhe() {

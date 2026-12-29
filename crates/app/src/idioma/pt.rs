@@ -172,6 +172,7 @@ pub const PT: Textos = Textos {
     botao_direito: "botão direito",
 
     som_ajuda: "Microfone, fone e alto-falante do controle.",
+    som_sem_controle: "Os ajustes de som aparecem quando o controle estiver ligado.",
     fone_conectado: "Fone conectado",
     sem_fone: "Sem fone",
     microfone_externo_conectado: "Microfone externo conectado",

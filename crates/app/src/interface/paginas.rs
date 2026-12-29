@@ -53,27 +53,15 @@ fn cores_prontas() -> [(&'static str, [u8; 3]); 8] {
     ]
 }
 
-/// Mostra o aviso de "sem controle" e diz se há controle conectado.
+/// Diz se há controle conectado. Sem controle, a página não gasta espaço com
+/// isso: quem conta é a faixa do alto (dono, 29/12/2026). O cartão aparece só
+/// quando o sistema não deixa falar com controles, porque aí não basta ligar.
 fn conectado(ui: &mut Ui, estado: &Estado) -> bool {
-    let t = t();
     match &estado.conexao {
         Conexao::Conectado(_) => true,
-        Conexao::Procurando => {
-            cartao(ui, "", |ui| {
-                ui.horizontal(|ui| {
-                    desenho::girador(ui);
-                    ui.label(RichText::new(t.procurando_o_dualsense).strong().size(17.0));
-                });
-                nota(ui, t.como_ligar_o_controle);
-                if let Some(erro) = &estado.ultimo_erro {
-                    desenho::aviso(ui, com(t.ultimo_problema, &[erro]));
-                }
-            });
-            ui.add_space(12.0);
-            false
-        }
+        Conexao::Procurando => false,
         Conexao::SemHid(erro) => {
-            cartao(ui, t.sistema_nao_deixou, |ui| {
+            cartao(ui, t().sistema_nao_deixou, |ui| {
                 desenho::aviso(ui, erro);
             });
             ui.add_space(12.0);
@@ -807,8 +795,7 @@ impl Aplicativo {
         desenho::cabecalho(ui, t.tela_touchpad, t.touchpad_ajuda);
         let mut mudou = false;
         let imaginario = matches!(&estado.conexao, Conexao::Conectado(a) if a.imaginario);
-        // Sem controle, o aviso diz o que falta. Os ajustes seguem à mão: valem
-        // quando o controle voltar.
+        // Sem controle, os ajustes seguem à mão: valem quando ele voltar.
         conectado(ui, estado);
 
         cartao(ui, "", |ui| {
@@ -887,6 +874,11 @@ impl Aplicativo {
         let t = t();
         desenho::cabecalho(ui, t.tela_audio, t.som_ajuda);
         if !conectado(ui, estado) {
+            // Os ajustes daqui dependem do controle; sem isto, a página
+            // ficaria vazia.
+            if estado.conexao == Conexao::Procurando {
+                nota(ui, t.som_sem_controle);
+            }
             return;
         }
         let Conexao::Conectado(aparelho) = &estado.conexao else {
